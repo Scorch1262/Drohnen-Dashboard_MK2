@@ -1,6 +1,6 @@
 # DroneWatch
 
-![Bild2](Unbenannt.PNG)
+![Bild2](Bild2.JPG)
 
 Funktioniert für C1 Klassifizierte Laptops
 
@@ -8,7 +8,7 @@ Getestet mit:
   - DJI Mini 4 Pro (C1)
   - DJI Air 3
 
-![Bild1](Unbenannt.PNG)
+![Bild1](Bild1.PNG)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
