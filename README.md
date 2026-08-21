@@ -8,7 +8,7 @@ Getestet mit:
   - DJI Mini 4 Pro (C1)
   - DJI Air 3
 
-![Bild1](Bild1.PNG)
+![Bild1](Bild1.png)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
