@@ -1,0 +1,53 @@
+# DroneWatch – Git Ignore
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+pip-wheel-metadata/
+
+# PyInstaller
+*.spec.bak
+dist/
+build/
+*.manifest
+
+# Virtual Environments
+venv/
+.venv/
+env/
+.env/
+ENV/
+
+# Logs
+*.log
+dronewatch.log*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# UPX (wird im CI heruntergeladen)
+upx.exe
+upx
+upx_dir/
+upx.zip
+
+# Secrets / lokale Config-Overrides
+config.local.yaml
+.secrets
+
+# OS
+*.bak
+*.tmp

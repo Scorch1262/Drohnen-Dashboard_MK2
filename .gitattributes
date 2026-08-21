@@ -1,0 +1,27 @@
+# DroneWatch – Git Attributes
+# Verhindert Beschädigung von Binärdateien durch CRLF-Konvertierung
+# (wichtig v.a. auf Windows mit core.autocrlf=true)
+
+# Binärdateien – niemals Zeilenumbrüche konvertieren
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.zip binary
+*.exe binary
+
+# Vendor JS/CSS sind bereits minifiziert – als binär behandeln,
+# damit garantiert kein Byte verändert wird
+static/vendor/*.js binary
+static/vendor/*.css binary
+
+# Text-Dateien – einheitlich LF erzwingen (verhindert Diff-Chaos
+# zwischen Windows- und Linux-Mitwirkenden)
+*.py   text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+*.md   text eol=lf
+*.html text eol=lf
+*.txt  text eol=lf
+*.spec text eol=lf
+.gitignore text eol=lf

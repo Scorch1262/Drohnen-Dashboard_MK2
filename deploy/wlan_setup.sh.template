@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# DroneWatch -- automatisches WLAN-Setup vor jedem Dienst-Start.
+#
+# Wird von dronewatch.service als ExecStartPre ausgeführt (läuft als
+# root). Übernimmt automatisch, was in dieser Session wiederholt manuell
+# nach jedem Neustart des Pi nötig war: RF-Kill entsperren, Interface in
+# Monitor-Mode versetzen, hochfahren. Idempotent -- schadet nicht, wenn
+# der Zustand bereits passt.
+#
+# __IFACE__ wird von install.sh beim Kopieren durch das tatsächliche
+# Scan-Interface ersetzt (z.B. wlan1).
+set -e
+IFACE="__IFACE__"
+
+# RF-Kill kann nach einem Neustart des Pi wieder aktiv sein (beobachtet
+# 15.08.2026 -- ohne diesen Schritt blieb das Interface unbenutzbar,
+# obwohl Monitor-Mode und NetworkManager-Ausschluss bereits korrekt
+# waren).
+rfkill unblock wifi || true
+
+# Monitor-Mode setzen. NetworkManager wurde bereits bei der Installation
+# angewiesen, dieses Interface nicht mehr selbst zu verwalten (siehe
+# install.sh), daher bleibt der Zustand hier stabil.
+ip link set "$IFACE" down 2>/dev/null || true
+iw dev "$IFACE" set type monitor
+ip link set "$IFACE" up
+
+# Kurze Wartezeit: manche externe USB-Adapter brauchen nach dem
+# Hochfahren einen Moment (Firmware-Initialisierung), bevor der
+# IFF_UP-Status zuverlässig gesetzt ist (siehe main.py, _check_
+# monitor_mode -- dort gibt es zusätzlich eine eigene Wiederhol-Prüfung
+# als zweite Absicherung).
+sleep 1

@@ -1,0 +1,159 @@
+# ═══════════════════════════════════════════════════════════════
+# DroneWatch Configuration
+# ASTM F3411 / OpenDroneID Remote-ID Scanner & ADS-B Visualizer
+# ═══════════════════════════════════════════════════════════════
+
+# ── Demo-/Test-Modus ─────────────────────────────────────────────
+# WICHTIG: Standardmäßig AUS! Muss explizit aktiviert werden.
+# Zeigt simulierte Test-Drohnen zusätzlich zu echten Remote-ID
+# Signalen an – nur für Vorführungen/Tests gedacht, NICHT für den
+# Produktivbetrieb. Kann auch per Kommandozeile mit --demo erzwungen
+# werden (überschreibt diese Einstellung).
+demo:
+  enabled: false
+
+# ── Web Server ──────────────────────────────────────────────────
+server:
+  host: "0.0.0.0"
+  port: 8080
+  debug: false
+  secret_key: "dronewatch-remoteid-2025-changeme"
+
+# ── WiFi Scanner ────────────────────────────────────────────────
+# Linux:   Raw-Socket Monitor-Mode – erfasst Wi-Fi Beacon UND
+#          Wi-Fi NAN Remote-ID. Benötigt Root-Rechte.
+# Windows: Native WLAN-API (wlanapi.dll) – erfasst nur die
+#          Wi-Fi Beacon Methode (kein NAN, da NAN Service Discovery
+#          Frames nicht über die normale Windows WLAN-API sichtbar
+#          sind). Keine Zusatzsoftware nötig, läuft mit normalen
+#          Nutzerrechten.
+wifi:
+  enabled: true
+  interface: null
+  # Kanal-Hopping (Linux Raw-Socket Monitor-Mode, seit 1.3.0 tatsächlich
+  # implementiert – vorher toter Config-Wert). Ohne Hopping bleibt der
+  # Scan auf einem einzigen, festen Kanal stehen und verpasst Signale
+  # auf allen anderen Kanälen strukturell, unabhängig vom Protokoll.
+  channel_hop: true
+  channel_dwell_ms: 300
+  # Optional: eigene Kanalliste. Leer/auskommentiert = Default
+  # (2,4-GHz-Kanäle 1-13, deckt Wi-Fi-Beacon-Methode UND den
+  # NAN-Social-Channel 6 ab). Bei nachweislichem 5-GHz-Einsatz der
+  # Drohne z.B. NAN-Social-Channels 44/149 ergänzen (Regulatory-Domain
+  # des Adapters beachten):
+  # channels: [1, 6, 11, 2, 3, 4, 5, 7, 8, 9, 10, 12, 13, 44, 149]
+  remoteid_uuid: "0000FFFA"
+  astm_oui: "FA0BBC"
+
+# ── Bluetooth Scanner ───────────────────────────────────────────
+# Plattformübergreifend über 'bleak': nutzt WinRT unter Windows,
+# BlueZ unter Linux, CoreBluetooth unter macOS. BT5 Long Range
+# funktioniert automatisch sofern Adapter/Treiber/OS es unterstützen
+# – nicht separat konfigurierbar, rein systemabhängig.
+bluetooth:
+  enabled: true
+  adapter: 0
+  scan_interval_ms: 50
+  legacy_adv: true
+  long_range: true
+  remoteid_uuid: "0000FFFA-0000-1000-8000-00805F9B34FB"
+
+# ── ADS-B ───────────────────────────────────────────────────────
+adsb:
+  enabled: true
+
+  # ── Anbieter (Provider) ──────────────────────────────────────
+  # "opensky"        – OpenSky Network. Anonym STARK rate-limitiert
+  #                    (siehe Log bei HTTP 429). Höheres Limit nur mit
+  #                    kostenlosem Account (unten eintragen).
+  # "adsbfi"         – adsb.fi – Community-Anbieter, KEIN Account nötig
+  # "airplaneslive"  – airplanes.live – Community-Anbieter, KEIN Account nötig
+  # "adsblol"        – adsb.lol – Community-Anbieter, KEIN Account nötig
+  #
+  # Die drei Community-Anbieter sind spätere Alternativen, die genau
+  # deswegen entstanden, weil OpenSky die anonyme Nutzung eingeschränkt
+  # hat. Sie werden von Dritten betrieben – Verfügbarkeit/Limits können
+  # sich ändern. Bei dauerhaften Fehlern im Log einfach einen anderen
+  # Provider probieren.
+  provider: "adsbfi"
+
+  api_url: "https://opensky-network.org/api/states/all"
+  radius_deg: 0.5        # Suchradius in Grad – nur für provider: opensky
+  radius_nm: 30           # Suchradius in nautischen Meilen – für adsbfi/airplaneslive/adsblol
+  poll_interval_sec: 5    # Sekunden zwischen ADS-B Abrufen. Niedriger =
+                            # aktueller, aber mehr Anfragen an die (teils
+                            # fremdbetriebenen) APIs. 5s ist ein guter
+                            # Kompromiss; bei eigenem lokalem Receiver
+                            # (local_receiver.enabled) kann bedenkenlos
+                            # auf 1-2s reduziert werden.
+  local_receiver:
+    enabled: false
+    host: "localhost"
+    port: 8080
+    endpoint: "/data/aircraft.json"
+  opensky:
+    # Nur relevant wenn provider: "opensky". Kostenloser Account auf
+    # opensky-network.org erhöht das Rate-Limit deutlich.
+    username: ""
+    password: ""
+
+# ── Starlink Satelliten-Tracker ───────────────────────────────────
+# Berechnet Live-Positionen von Starlink-Satelliten aus öffentlichen
+# Bahnelementen (TLE) via SGP4-Modell. Kein Account nötig – CelesTrak
+# ist ein kostenloser, öffentlicher Dienst.
+starlink:
+  enabled: true
+  tle_url: "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=tle"
+  tle_refresh_hours: 6        # Wie oft die Bahnelemente neu geladen werden
+  position_update_sec: 5      # Wie oft Positionen neu berechnet werden
+  max_displayed: 300          # Max. gleichzeitig angezeigte Satelliten
+                                # (Performance/Übersichtlichkeit; die
+                                # Berechnung selbst verkraftet die volle
+                                # Flotte von 6000+ mühelos, aber so viele
+                                # Marker gleichzeitig wären unübersichtlich)
+  viewport_padding_deg: 5.0   # Zusätzlicher Rand um den sichtbaren
+                                # Kartenausschnitt (Grad) – vermeidet
+                                # abruptes Erscheinen/Verschwinden am Rand
+
+  # Space-Track.org (optional) – alternative TLE-Quelle, unabhängig von
+  # CelesTrak. Wird ZUERST probiert falls hier eingetragen; schlägt es
+  # fehl, springt CelesTrak automatisch als Fallback ein. Kostenloser
+  # Account nötig: https://www.space-track.org/auth/createAccount
+  # Sinnvoll z.B. wenn CelesTrak die eigene IP zeitweise blockt (z.B.
+  # "Data is updated once every 2 hours"-Meldung, die auch nach Ablauf
+  # der 2 Stunden noch anhalten kann).
+  spacetrack:
+    username: ""
+    password: ""
+
+# ── Karte ───────────────────────────────────────────────────────
+map:
+  default_lat: 51.1657
+  default_lon: 10.4515
+  default_zoom: 8
+  trail_length: 60
+  drone_timeout_sec: 30
+  adsb_timeout_sec: 60
+  tile_url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+  satellite_url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+
+# ── Akustische Warnung (GPIO-Buzzer) ─────────────────────────────
+# Passiver Buzzer an GPIO22 (BCM-Nummerierung, physischer Pin 15 am
+# 40-Pin-Header). Ersetzt die browserbasierte Warnung eines früheren,
+# verworfenen Entwicklungszweigs (siehe main.py-Versionshistorie) --
+# ein Buzzer direkt am Pi ist unabhängig vom anzeigenden Client-Gerät.
+buzzer:
+  enabled: true
+  gpio_pin: 22
+
+# ── Logging ─────────────────────────────────────────────────────
+logging:
+  # "DEBUG" statt "INFO" setzen um ausführliches Diagnose-Logging zu
+  # aktivieren (z.B. alle empfangenen Bluetooth-Advertisements und
+  # WLAN-Vendor-IEs, auch nicht-passende) – funktioniert auch beim
+  # Starten per Doppelklick auf die EXE, OHNE Kommandozeilen-Parameter
+  # nötig zu haben (Alternative zu 'DroneWatch.exe --debug').
+  level: "INFO"
+  file: "dronewatch.log"
+  max_size_mb: 10
+  backup_count: 3

@@ -1,0 +1,70 @@
+# DroneWatch – Python Abhängigkeiten
+# Für reproduzierbare Builds sind Versionen angepinnt.
+# Update mit: pip-compile requirements.in
+# Installieren: pip install -r requirements.txt
+
+# ── Web-Framework ────────────────────────────────────────────────
+flask==3.0.3
+flask-socketio==5.3.6
+
+# ── WebSocket Transport ──────────────────────────────────────────
+simple-websocket==1.1.0
+
+# ── HTTP Client (für ADS-B API) ──────────────────────────────────
+requests==2.32.3
+
+# ── Bluetooth LE Scanning (plattformübergreifend) ────────────────
+# Nutzt WinRT unter Windows, BlueZ unter Linux, CoreBluetooth unter
+# macOS. Die Windows-Abhängigkeiten (winrt-*) installieren sich nur
+# auf Windows automatisch mit (pip wertet die Platform-Marker aus –
+# unter Linux/macOS werden sie übersprungen, kein Fehler).
+bleak==0.22.3
+winrt-runtime>=3.1 ; sys_platform == "win32"
+winrt-windows-devices-bluetooth>=3.1 ; sys_platform == "win32"
+winrt-windows-devices-bluetooth-advertisement>=3.1 ; sys_platform == "win32"
+winrt-windows-devices-bluetooth-genericattributeprofile>=3.1 ; sys_platform == "win32"
+winrt-windows-devices-enumeration>=3.1 ; sys_platform == "win32"
+winrt-windows-devices-radios>=3.1 ; sys_platform == "win32"
+winrt-windows-foundation>=3.1 ; sys_platform == "win32"
+winrt-windows-foundation-collections>=3.1 ; sys_platform == "win32"
+winrt-windows-storage-streams>=3.1 ; sys_platform == "win32"
+dbus-fast>=1.83.0 ; sys_platform == "linux"
+
+# ── GPIO-Buzzer (akustische Warnung bei neuer Drohne) ─────────────
+# NICHT über pip installiert: gpiozero/lgpio brauchen zum Bauen aus
+# Quellcode zusätzlich swig UND die C-Bibliothek 'liblgpio' -- beide
+# fehlten auf einem frisch aufgesetzten Pi und mussten selbst kompiliert
+# werden, was wiederholt fehlschlug. Stattdessen werden die
+# vorkompilierten System-Pakete über apt installiert (siehe
+# deploy/install.sh UND deploy/deploy_new_version.sh: 'python3-gpiozero
+# python3-lgpio'), das venv wird dafür mit --system-site-packages
+# angelegt bzw. nachträglich dafür geöffnet. Fehlt gpiozero dennoch
+# (z.B. bei Entwicklung auf einem Nicht-Pi-Linux-System), bleibt die
+# akustische Warnung automatisch deaktiviert (kein Absturz, siehe
+# main.py BuzzerAlert).
+
+# ── Satelliten-Bahnberechnung (Starlink-Tracker) ──────────────────
+# Berechnet Live-Positionen aus öffentlichen Bahnelementen (TLE) via
+# SGP4-Modell. Enthält eine kompilierte C-Erweiterung für schnelle
+# Propagation (ganze Starlink-Flotte in <100ms).
+sgp4==2.27
+
+# ── Konfiguration ────────────────────────────────────────────────
+pyyaml==6.0.2
+
+# ── Automatisch installierte Abhängigkeiten (explizit gepinnt) ───
+blinker==1.8.2
+bidict==0.23.1
+certifi==2024.8.30
+charset-normalizer==3.3.2
+click==8.1.7
+h11==0.14.0
+idna==3.10
+itsdangerous==2.2.0
+jinja2==3.1.4
+markupsafe==2.1.5
+python-engineio==4.9.1
+python-socketio==5.11.3
+urllib3==2.2.3
+werkzeug==3.0.4
+wsproto==1.2.0

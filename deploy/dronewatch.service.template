@@ -1,0 +1,23 @@
+[Unit]
+Description=DroneWatch Remote-ID & ADS-B Intelligence
+After=network.target NetworkManager.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/opt/dronewatch/wlan_setup.sh
+ExecStart=/opt/dronewatch/venv/bin/python3 /opt/dronewatch/current/main.py
+WorkingDirectory=/opt/dronewatch/current
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/opt/dronewatch/dronewatch.log
+StandardError=append:/opt/dronewatch/dronewatch.log
+
+# Läuft bewusst als root (kein User=-Eintrag): ExecStartPre braucht für
+# Monitor-Mode/RF-Kill ohnehin volle Rechte, und root hat automatisch
+# alle nötigen Capabilities (CAP_NET_RAW/CAP_NET_ADMIN) ohne separates
+# setcap. Für interaktive manuelle Starts (python main.py) bleibt der
+# schlankere venv+setcap-Weg aus ANLEITUNG.md weiterhin nutzbar.
+
+[Install]
+WantedBy=multi-user.target

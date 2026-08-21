@@ -1,0 +1,1975 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DroneWatch</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet.css') }}?v=2">
+<script src="{{ url_for('static', filename='vendor/leaflet.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='vendor/socket.io.js') }}?v=2"></script>
+<!-- Google Fonts: nice-to-have, non-critical. CSS fallback (monospace/sans-serif)
+     already covers the case where this fails to load (no internet). -->
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600;700&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+/* ── TOKENS ── */
+:root {
+  --c0:#04080e; --c1:#080f1a; --c2:#0c1524; --c3:#111d2e; --c4:#162440;
+  --border:#1a2e48; --acc:#0ea5e9; --acc2:#38bdf8;
+  --gn:#16a34a; --gn2:#22c55e; --rd:#dc2626; --rd2:#ef4444;
+  --am:#d97706; --am2:#f59e0b; --pu2:#a78bfa;
+  --tx0:#e8f1fc; --tx1:#94b3d0; --tx2:#4e6d8a;
+  --mono:'IBM Plex Mono',monospace;
+  --sans:'IBM Plex Sans',system-ui,sans-serif;
+  --pw:380px; --hh:50px;
+}
+
+/* ── RESET ── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; background: var(--c0); color: var(--tx0);
+  font-family: var(--sans); font-size: 12px; -webkit-font-smoothing: antialiased; }
+::-webkit-scrollbar { width: 3px; }
+::-webkit-scrollbar-track { background: var(--c0); }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.3} }
+@keyframes tin { from{transform:translateX(14px);opacity:0} to{transform:translateX(0);opacity:1} }
+
+/* ── ROOT LAYOUT ──
+   Header: fixed top bar full width
+   Left panel: fixed left column below header
+   Map: fills remaining space
+*/
+#header {
+  position: fixed; top: 0; left: 0; right: 0; height: var(--hh);
+  background: var(--c1); border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; padding: 0 14px; gap: 14px;
+  z-index: 1000;
+}
+#header::after {
+  content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 1px;
+  background: linear-gradient(90deg,transparent,var(--acc),transparent);
+}
+#left-panel {
+  position: fixed; top: var(--hh); left: 0; bottom: 0; width: var(--pw);
+  background: var(--c1); border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  z-index: 900;
+  /* NO overflow:hidden here — detail panel must be reachable */
+}
+#map-wrap {
+  position: fixed; top: var(--hh); left: var(--pw); right: 0; bottom: 0;
+  z-index: 100;
+}
+#map { width: 100%; height: 100%; }
+
+/* ── HEADER ELEMENTS ── */
+.hlogo { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+.hlogo-name { font-family: var(--mono); font-size: 13px; font-weight: 700;
+  letter-spacing: .1em; }
+.hlogo-sub { font-family: var(--mono); font-size: 7px; color: var(--tx2);
+  letter-spacing: .2em; text-transform: uppercase; margin-top: 1px; }
+.hlogo-ver { font-family: var(--mono); font-size: 8px; color: var(--acc2);
+  letter-spacing: .1em; margin-top: 2px; cursor: help; font-weight: 600; }
+.shutdown-btn { background: transparent; border: 1px solid var(--border);
+  color: var(--tx2); border-radius: 2px; width: 22px; height: 22px;
+  font-size: 13px; line-height: 1; cursor: pointer; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  transition: border-color .15s, color .15s; }
+.shutdown-btn:hover { border-color: var(--rd2); color: var(--rd2); }
+.map-mode-badge { position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+  z-index: 500; padding: 3px 10px; border-radius: 2px; font-family: var(--mono);
+  font-size: 8px; letter-spacing: .1em; text-transform: uppercase;
+  background: var(--c2); border: 1px solid var(--am2); color: var(--am2); }
+.hdiv { width: 1px; height: 26px; background: var(--border); flex-shrink: 0; }
+.hstat { display: flex; flex-direction: column; gap: 1px; }
+.hstat-lbl { font-family: var(--mono); font-size: 7px; letter-spacing: .15em;
+  color: var(--tx2); text-transform: uppercase; }
+.hstat-val { font-family: var(--mono); font-size: 17px; font-weight: 700;
+  line-height: 1; color: var(--acc2); transition: color .3s; }
+.hstat-val.gn { color: var(--gn2); }
+.hstat-val.am { color: var(--am2); }
+.hbadges { display: flex; gap: 5px; }
+.badge { display: flex; align-items: center; gap: 4px; padding: 2px 8px;
+  background: var(--c2); border: 1px solid var(--border); border-radius: 2px;
+  font-family: var(--mono); font-size: 7px; letter-spacing: .1em;
+  color: var(--tx2); text-transform: uppercase; }
+.badge.on { border-color: var(--gn2); color: var(--gn2); }
+.badge.on::before { content: ''; width: 5px; height: 5px; background: var(--gn2);
+  border-radius: 50%; box-shadow: 0 0 6px var(--gn2); animation: blink 2s infinite; }
+.badge.err { border-color: var(--rd2); color: var(--rd2); cursor: help; }
+.badge.err::before { content: ''; width: 5px; height: 5px; background: var(--rd2);
+  border-radius: 50%; box-shadow: 0 0 6px var(--rd2); }
+.badge.off { border-color: var(--border); color: var(--tx2); }
+.badge.wait { border-color: var(--acc); color: var(--acc2); }
+.badge.wait::before { content: ''; width: 5px; height: 5px; background: var(--acc);
+  border-radius: 50%; box-shadow: 0 0 6px var(--acc); animation: blink 2s infinite; }
+.hsys { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; }
+.sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--gn2);
+  box-shadow: 0 0 6px var(--gn2); animation: blink 2s infinite; }
+.sdot.off { background: var(--tx2); box-shadow: none; animation: none; }
+.sdot.wait { background: var(--acc); box-shadow: 0 0 6px var(--acc); animation: blink 2s infinite; }
+.sdot.err { background: var(--rd2); box-shadow: 0 0 6px var(--rd2); animation: none; }
+.stxt { font-family: var(--mono); font-size: 8px; letter-spacing: .15em;
+  color: var(--tx1); text-transform: uppercase; }
+#clock { font-family: var(--mono); font-size: 11px; color: var(--tx1); flex-shrink: 0; }
+
+/* ── LEFT PANEL SECTIONS ── */
+.ph { padding: 10px 12px 8px; border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+.ph-title { font-family: var(--mono); font-size: 8px; letter-spacing: .2em;
+  color: var(--tx2); text-transform: uppercase; }
+.ph-cnt { font-family: var(--mono); font-size: 10px; color: var(--tx1); }
+
+.tabs { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.tab { flex: 1; padding: 7px 0; text-align: center; font-family: var(--mono);
+  font-size: 8px; letter-spacing: .1em; text-transform: uppercase; color: var(--tx2);
+  cursor: pointer; background: none; border: none;
+  border-bottom: 2px solid transparent; transition: all .15s; }
+.tab:hover { color: var(--tx1); }
+.tab.active { color: var(--acc2); border-bottom-color: var(--acc); }
+
+.filters { padding: 6px 12px; border-bottom: 1px solid var(--border);
+  display: flex; gap: 4px; flex-shrink: 0; }
+.fbtn { padding: 2px 8px; background: transparent; border: 1px solid var(--border);
+  border-radius: 2px; color: var(--tx2); font-family: var(--mono); font-size: 7px;
+  letter-spacing: .1em; text-transform: uppercase; cursor: pointer; transition: all .12s; }
+.fbtn:hover { border-color: var(--acc); color: var(--acc2); }
+.fbtn.on { background: var(--c3); border-color: var(--acc); color: var(--acc2); }
+
+/* ── LISTS ──
+   CRITICAL: left panel uses flex column.
+   list-wrap takes remaining space, scrolls internally.
+   detail sits below list-wrap, always visible when open.
+*/
+#list-wrap {
+  flex: 1;          /* takes all remaining space */
+  overflow-y: auto; /* scrolls the list */
+  min-height: 0;    /* allows shrinking when detail opens */
+}
+#drone-list, #adsb-list, #starlink-list, #netnets-list { display: none; }
+#drone-list.visible, #adsb-list.visible, #starlink-list.visible, #netnets-list.visible { display: block; }
+
+/* ── DETAIL PANEL ── */
+#detail {
+  flex-shrink: 0;  /* does not shrink — pushes list up */
+  max-height: 320px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  background: var(--c1);
+  display: none;   /* toggled via JS classList */
+}
+#detail.vis { display: block; }
+
+.dh { position: sticky; top: 0; background: var(--c1); padding: 8px 12px 7px;
+  border-bottom: 1px solid var(--border); display: flex;
+  justify-content: space-between; align-items: center; z-index: 5; }
+.dh-id { font-family: var(--mono); font-size: 9px; color: var(--acc2);
+  letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dh-x { background: none; border: 1px solid var(--border); color: var(--tx2);
+  width: 20px; height: 20px; display: flex; align-items: center; justify-content: center;
+  cursor: pointer; font-size: 11px; border-radius: 2px; transition: all .12s;
+  flex-shrink: 0; }
+.dh-x:hover { border-color: var(--rd2); color: var(--rd2); }
+
+.dsec { padding: 8px 12px; border-bottom: 1px solid rgba(26,46,72,.4); }
+.dsec-t { font-family: var(--mono); font-size: 7px; letter-spacing: .2em; color: var(--tx2);
+  text-transform: uppercase; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+.dsec-t::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.dgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 10px; }
+.drow { display: flex; flex-direction: column; gap: 1px; }
+.drow.full { grid-column: 1 / -1; }
+.dk { font-family: var(--mono); font-size: 7px; letter-spacing: .08em;
+  color: var(--tx2); text-transform: uppercase; }
+.dv { font-family: var(--mono); font-size: 10px; color: var(--tx0); }
+.dv.hi { color: var(--acc2); } .dv.gn { color: var(--gn2); }
+.dv.am { color: var(--am2); } .dv.rd { color: var(--rd2); }
+.sbadge { display: inline-flex; align-items: center; padding: 1px 6px;
+  border-radius: 2px; font-family: var(--mono); font-size: 8px;
+  letter-spacing: .08em; text-transform: uppercase; border: 1px solid; }
+
+/* Einklappbare "Weitere Felder"-Sektion (native <details>/<summary>,
+   kein zusätzliches JS für den Auf/Zu-Toggle nötig) */
+.dsec-collapse { padding: 8px 12px; border-bottom: 1px solid rgba(26,46,72,.4); }
+.dsec-collapse summary { cursor: pointer; list-style: none; }
+.dsec-collapse summary::-webkit-details-marker { display: none; }
+.dsec-collapse summary::before { content: '\25B8'; display: inline-block;
+  margin-right: 5px; transition: transform .15s; }
+.dsec-collapse[open] summary::before { transform: rotate(90deg); }
+.dsec-collapse .dgrid { margin-top: 6px; }
+
+/* Kleiner Inline-Button für Typ-Zuweisung/Vorschlag-Übernahme */
+.mini-btn { font-family: var(--mono); font-size: 7px; letter-spacing: .05em;
+  text-transform: uppercase; background: transparent; color: var(--acc2);
+  border: 1px solid var(--acc2); border-radius: 2px; padding: 2px 6px;
+  cursor: pointer; margin-left: 6px; }
+.mini-btn:hover { background: var(--acc2); color: var(--c0); }
+.type-input { font-family: var(--mono); font-size: 9px; background: var(--c3);
+  color: var(--tx0); border: 1px solid var(--border); border-radius: 2px;
+  padding: 3px 5px; width: 55%; }
+.sbadge.air { background: rgba(22,163,74,.1); border-color: rgba(34,197,94,.4); color: var(--gn2); }
+.sbadge.gnd { background: rgba(217,119,6,.1); border-color: rgba(245,158,11,.4); color: var(--am2); }
+.sbadge.emer { background: rgba(220,38,38,.1); border-color: rgba(239,68,68,.4); color: var(--rd2); }
+
+/* ── DRONE LIST ITEMS ── */
+.di { display: grid; grid-template-columns: 8px 1fr auto; gap: 8px;
+  align-items: start; padding: 9px 12px; cursor: pointer;
+  border-bottom: 1px solid rgba(26,46,72,.5); transition: background .12s;
+  position: relative; user-select: none; }
+.di::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 0; background: var(--acc); transition: width .12s; }
+.di:hover { background: var(--c3); }
+.di:hover::before { width: 2px; }
+.di.sel { background: var(--c4); }
+.di.sel::before { width: 3px; background: var(--acc2); }
+
+.dsb { margin-top: 3px; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.dsb.on { background: var(--gn2); box-shadow: 0 0 6px var(--gn2); animation: blink 2s infinite; }
+.dsb.off { background: var(--tx2); }
+.di-info { overflow: hidden; }
+.di-id { font-family: var(--mono); font-size: 9px; color: var(--acc2);
+  letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
+.di-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 3px; }
+.tag { font-family: var(--mono); font-size: 6px; letter-spacing: .08em;
+  text-transform: uppercase; padding: 1px 4px; border-radius: 2px; border: 1px solid; }
+.tag.twifi { color: var(--acc); border-color: rgba(14,165,233,.4); background: rgba(14,165,233,.08); }
+.tag.tbt { color: var(--pu2); border-color: rgba(124,58,237,.4); background: rgba(124,58,237,.08); }
+.tag.tdemo { color: var(--am2); border-color: rgba(217,119,6,.4); background: rgba(217,119,6,.06); }
+.tag.tgray { color: var(--tx1); border-color: var(--border); background: var(--c2); }
+.di-name { font-family: var(--mono); font-size: 7px; color: var(--am2); margin-bottom: 2px; }
+.di-coord { font-family: var(--mono); font-size: 7px; color: var(--tx2); }
+.di-ra { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+.di-alt { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--tx0); }
+.di-spd { font-family: var(--mono); font-size: 7px; color: var(--tx2); }
+.di-hdg { font-family: var(--mono); font-size: 7px; color: var(--acc); }
+
+/* ── ADS-B LIST ITEMS ── */
+.ai { display: grid; grid-template-columns: 8px 1fr auto; gap: 8px;
+  align-items: start; padding: 8px 12px; cursor: pointer;
+  border-bottom: 1px solid rgba(26,46,72,.5); transition: background .12s;
+  position: relative; user-select: none; }
+.ai::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 0; background: var(--am2); transition: width .12s; }
+.ai:hover { background: var(--c3); }
+.ai:hover::before { width: 2px; }
+.ai.sel { background: var(--c4); }
+.ai.sel::before { width: 3px; }
+.ai-dot { margin-top: 3px; width: 8px; height: 8px; border-radius: 2px;
+  background: var(--am); flex-shrink: 0; }
+.ai-info { overflow: hidden; }
+.ai-cs { font-family: var(--mono); font-size: 9px; color: var(--am2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 1px; }
+.ai-icao { font-family: var(--mono); font-size: 7px; color: var(--tx2); margin-bottom: 2px; }
+.ai-coord { font-family: var(--mono); font-size: 7px; color: var(--tx2); }
+.ai-ra { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+.ai-alt { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--tx0); }
+.ai-spd { font-family: var(--mono); font-size: 7px; color: var(--tx2); }
+
+/* Starlink Liste — violettes Farbschema, klar getrennt von Drohnen/ADS-B */
+.si { display: grid; grid-template-columns: 8px 1fr auto; gap: 8px;
+  align-items: start; padding: 8px 12px; cursor: pointer;
+  border-bottom: 1px solid rgba(26,46,72,.5); transition: background .12s;
+  position: relative; user-select: none; }
+.si::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 0; background: var(--pu2); transition: width .12s; }
+.si:hover { background: var(--c3); }
+.si:hover::before { width: 2px; }
+.si.sel { background: var(--c4); }
+.si.sel::before { width: 3px; }
+.si-dot { margin-top: 3px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--pu2); flex-shrink: 0; box-shadow: 0 0 6px rgba(167,139,250,.6); }
+.si-info { overflow: hidden; }
+.si-name { font-family: var(--mono); font-size: 9px; color: var(--pu2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 1px; }
+.si-norad { font-family: var(--mono); font-size: 7px; color: var(--tx2); margin-bottom: 2px; }
+.si-coord { font-family: var(--mono); font-size: 7px; color: var(--tx2); }
+.si-ra { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex-shrink: 0; }
+.si-alt { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--tx0); }
+.si-spd { font-family: var(--mono); font-size: 7px; color: var(--tx2); }
+
+.empty { display: flex; align-items: center; justify-content: center;
+  height: 120px; font-family: var(--mono); font-size: 8px;
+  letter-spacing: .15em; text-transform: uppercase; color: var(--tx2); }
+
+/* ── MAP OVERLAYS ── */
+.leaflet-tile { filter: brightness(.38) contrast(1.3) saturate(.5) hue-rotate(200deg); }
+.leaflet-container { background: #020509 !important; }
+.leaflet-control-zoom { border: 1px solid var(--border) !important; }
+.leaflet-control-zoom a { background: var(--c1) !important; color: var(--tx1) !important;
+  border-color: var(--border) !important; }
+.leaflet-control-zoom a:hover { background: var(--c3) !important; color: var(--acc2) !important; }
+.leaflet-popup-content-wrapper { background: var(--c3) !important;
+  border: 1px solid var(--acc) !important; border-radius: 2px !important;
+  color: var(--tx0) !important; box-shadow: 0 4px 20px rgba(0,0,0,.6) !important; }
+.leaflet-popup-tip { background: var(--acc) !important; }
+.lp-title { font-family: var(--mono); font-size: 9px; color: var(--acc2);
+  margin-bottom: 4px; font-weight: 700; }
+.lp-row { display: flex; justify-content: space-between; gap: 10px;
+  font-family: var(--mono); font-size: 8px; color: var(--tx1); padding: 1px 0; }
+.lp-v { color: var(--tx0); }
+.lp-btn { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
+.lp-btn button { width: 100%; background: rgba(14,165,233,.1);
+  border: 1px solid var(--acc); color: var(--acc2); font-family: var(--mono);
+  font-size: 8px; letter-spacing: .1em; text-transform: uppercase;
+  padding: 4px 8px; cursor: pointer; border-radius: 2px; }
+
+/* Map corner frames */
+.corner { position: absolute; z-index: 200; pointer-events: none;
+  width: 18px; height: 18px; border-color: var(--acc); border-style: solid; opacity: .4; }
+.ctlp { top:8px; left:8px; border-width:1px 0 0 1px; }
+.ctrp { top:8px; right:8px; border-width:1px 1px 0 0; }
+.cblp { bottom:8px; left:8px; border-width:0 0 1px 1px; }
+.cbrp { bottom:8px; right:8px; border-width:0 1px 1px 0; }
+
+/* Map info box — pointer-events:none so it never blocks clicks */
+#minfo { position: absolute; top: 10px; right: 10px; z-index: 400;
+  background: rgba(8,15,26,.9); border: 1px solid var(--border);
+  padding: 8px 11px; backdrop-filter: blur(8px); min-width: 130px;
+  pointer-events: none; }
+.mi-row { display: flex; justify-content: space-between; gap: 14px; padding: 2px 0; }
+.mi-l { font-family: var(--mono); font-size: 7px; color: var(--tx2);
+  letter-spacing: .1em; text-transform: uppercase; }
+.mi-v { font-family: var(--mono); font-size: 9px; color: var(--tx0); }
+
+#mcoords { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+  z-index: 400; pointer-events: none; background: rgba(8,15,26,.85);
+  border: 1px solid var(--border); padding: 3px 12px; font-family: var(--mono);
+  font-size: 8px; color: var(--tx2); letter-spacing: .04em;
+  backdrop-filter: blur(4px); white-space: nowrap; }
+
+/* Standort-Button — sitzt unter Leaflets Zoom-Control oben links */
+#locate-btn { position: absolute; top: 86px; left: 10px; z-index: 500;
+  width: 30px; height: 30px; display: flex; align-items: center; justify-content: center;
+  background: var(--c1); border: 2px solid rgba(0,0,0,.2); border-radius: 4px;
+  color: var(--tx1); cursor: pointer; transition: all .15s; pointer-events: all; }
+#locate-btn:hover { background: var(--c3); color: var(--acc2); }
+#locate-btn.locating #locate-icon { animation: locate-pulse 1s infinite; color: var(--acc2); }
+#locate-btn.located { color: var(--gn2); border-color: var(--gn2); }
+#locate-btn.error { color: var(--rd2); }
+@keyframes locate-pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+/* Layer buttons — high z-index, pointer-events:all so they are clickable */
+#layer-toggle { position: absolute; bottom: 36px; right: 10px; z-index: 500;
+  display: flex; flex-direction: column; gap: 4px; }
+.ltbtn { padding: 4px 10px; background: rgba(8,15,26,.92);
+  border: 1px solid var(--border); color: var(--tx2); font-family: var(--mono);
+  font-size: 7px; letter-spacing: .1em; text-transform: uppercase;
+  cursor: pointer; border-radius: 2px; transition: all .12s;
+  pointer-events: all; text-align: center; }
+.ltbtn:hover, .ltbtn.on { background: rgba(14,165,233,.12);
+  border-color: var(--acc); color: var(--acc2); }
+
+/* Toasts */
+#toasts { position: fixed; top: 58px; right: 10px; z-index: 9999;
+  display: flex; flex-direction: column; gap: 5px; pointer-events: none; }
+.toast { background: var(--c3); border: 1px solid var(--border);
+  border-left: 3px solid var(--acc); padding: 6px 12px; font-family: var(--mono);
+  font-size: 9px; color: var(--tx1); max-width: 260px;
+  animation: tin .2s ease; transition: opacity .3s; }
+.toast.tnew { border-left-color: var(--gn2); }
+.toast.tlost { border-left-color: var(--rd2); }
+.toast.tadsb { border-left-color: var(--am2); }
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div id="header">
+  <div class="hlogo">
+    <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+      <polygon points="13,1 23,7 23,19 13,25 3,19 3,7" fill="none" stroke="#0ea5e9" stroke-width="1.4"/>
+      <circle cx="13" cy="13" r="3.5" fill="none" stroke="#38bdf8" stroke-width="1.1"/>
+      <circle cx="13" cy="13" r="1.2" fill="#38bdf8"/>
+      <line x1="13" y1="1" x2="13" y2="9.5" stroke="#0ea5e9" stroke-width=".7" opacity=".5"/>
+      <line x1="13" y1="16.5" x2="13" y2="25" stroke="#0ea5e9" stroke-width=".7" opacity=".5"/>
+      <line x1="3" y1="7" x2="9.5" y2="10.5" stroke="#0ea5e9" stroke-width=".7" opacity=".5"/>
+      <line x1="16.5" y1="15.5" x2="23" y2="19" stroke="#0ea5e9" stroke-width=".7" opacity=".5"/>
+      <line x1="23" y1="7" x2="16.5" y2="10.5" stroke="#0ea5e9" stroke-width=".7" opacity=".5"/>
+      <line x1="9.5" y1="15.5" x2="3" y2="19" stroke="#0ea5e9" stroke-width=".7" opacity=".5"/>
+    </svg>
+    <div>
+      <div class="hlogo-name">DRONEWATCH</div>
+      <div class="hlogo-sub">Remote-ID &amp; ADS-B Intelligence</div>
+      <div class="hlogo-ver" title="{{ dw_build_note }}">v{{ dw_version }}</div>
+    </div>
+  </div>
+  <div class="hdiv"></div>
+  <div class="hstat"><div class="hstat-lbl">UAS Erkannt</div><div class="hstat-val" id="s-total">0</div></div>
+  <div class="hstat"><div class="hstat-lbl">Online</div><div class="hstat-val gn" id="s-online">0</div></div>
+  <div class="hstat"><div class="hstat-lbl">ADS-B</div><div class="hstat-val am" id="s-adsb">0</div></div>
+  <div class="hstat"><div class="hstat-lbl">Starlink</div><div class="hstat-val" id="s-starlink" style="color:var(--pu2)">0</div></div>
+  <div class="hdiv"></div>
+  <div class="hbadges">
+    <div class="badge" id="badge-wifi">Wi-Fi</div>
+    <div class="badge" id="badge-bt">Bluetooth</div>
+    <div class="badge" id="badge-adsb" title="Noch keine Daten">ADS-B</div>
+    <div class="badge" id="badge-starlink" title="Noch keine Daten">Starlink</div>
+  </div>
+  <div class="hsys"><div class="sdot"></div><div class="stxt">Scanning</div></div>
+  <button id="btn-shutdown" class="shutdown-btn" onclick="confirmShutdown()"
+          title="Raspberry Pi herunterfahren">&#9211;</button>
+  <div id="clock">--:--:--</div>
+</div>
+
+<!-- LEFT PANEL -->
+<div id="left-panel">
+  <div class="ph">
+    <div class="ph-title">Luftlage</div>
+    <div class="ph-cnt" id="list-cnt">0 Systeme</div>
+  </div>
+  <div class="tabs">
+    <button class="tab active" id="tab-drones" onclick="switchTab('drones')">Drohnen (RID)</button>
+    <button class="tab" id="tab-adsb-tab" onclick="switchTab('adsb')">ADS-B</button>
+    <button class="tab" id="tab-starlink-tab" onclick="switchTab('starlink')">Starlink</button>
+    <button class="tab" id="tab-netnets-tab" onclick="switchTab('netnets')" title="Heuristik: WLAN-Namen wie DJI/Neo/Mavic etc. -- KEIN Remote-ID-Nachweis">Mögl. Drohnen-WLANs</button>
+  </div>
+  <div class="filters" id="drone-filters">
+    <button class="fbtn on" onclick="setFilter(this,'all')">Alle</button>
+    <button class="fbtn" onclick="setFilter(this,'online')">Online</button>
+    <button class="fbtn" onclick="setFilter(this,'wifi')">WiFi</button>
+    <button class="fbtn" onclick="setFilter(this,'bt')">BT</button>
+  </div>
+
+  <!-- Scrollable list area -->
+  <div id="list-wrap">
+    <div id="drone-list" class="visible"></div>
+    <div id="adsb-list"></div>
+    <div id="starlink-list"></div>
+    <div id="netnets-list"></div>
+  </div>
+
+  <!-- Detail panel sits BELOW the list, not inside it -->
+  <div id="detail">
+    <div class="dh">
+      <div class="dh-id" id="d-hid">—</div>
+      <button class="dh-x" onclick="closeDetail()">&#x2715;</button>
+    </div>
+    <div id="d-body"></div>
+  </div>
+</div>
+
+<!-- MAP -->
+<div id="map-wrap">
+  <div id="map"></div>
+  <div class="corner ctlp"></div>
+  <div class="corner ctrp"></div>
+  <div class="corner cblp"></div>
+  <div class="corner cbrp"></div>
+  <div id="minfo">
+    <div class="mi-row"><span class="mi-l">Zoom</span><span class="mi-v" id="m-zoom">{{ map_cfg.default_zoom }}</span></div>
+    <div class="mi-row"><span class="mi-l">Cursor</span><span class="mi-v" id="m-cursor">—</span></div>
+    <div class="mi-row"><span class="mi-l">Server</span><span class="mi-v">{{ local_ip }}:{{ port }}</span></div>
+  </div>
+  <div id="mcoords">N 00°00.000' E 000°00.000'</div>
+  <div id="map-mode-badge" class="map-mode-badge" style="display:none;"></div>
+  <button id="locate-btn" title="Zu meinem Standort springen" onclick="locateUser()">
+    <svg id="locate-icon" width="18" height="18" viewBox="0 0 24 24" fill="none">
+      <circle cx="12" cy="12" r="3" fill="currentColor"/>
+      <path d="M12 2 L12 6 M12 18 L12 22 M2 12 L6 12 M18 12 L22 12"
+            stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+  </button>
+  <div id="layer-toggle">
+    <button class="ltbtn on" id="lt-drones" onclick="toggleLayer('drones')">&#9650; Drohnen</button>
+    <button class="ltbtn on" id="lt-pilots" onclick="toggleLayer('pilots')">&#9678; Piloten</button>
+    <button class="ltbtn on" id="lt-trail"  onclick="toggleLayer('trail')">&#126; Trails</button>
+    <button class="ltbtn on" id="lt-hdg"    onclick="toggleLayer('hdg')">&#10145; Richtung</button>
+    <button class="ltbtn on" id="lt-adsb"   onclick="toggleLayer('adsb')">&#9992; ADS-B</button>
+    <button class="ltbtn on" id="lt-starlink" onclick="toggleLayer('starlink')">&#10022; Starlink</button>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+// ══════════════════════════════════════════════════════════
+// MAP INIT
+// ══════════════════════════════════════════════════════════
+const map = L.map('map', {
+  center: [{{ map_cfg.default_lat }}, {{ map_cfg.default_lon }}],
+  zoom: {{ map_cfg.default_zoom }},
+  zoomControl: true,
+  attributionControl: false
+});
+const onlineTileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+// ══════════════════════════════════════════════════════════
+// OFFLINE-KARTE (automatischer Fallback ohne Internetverbindung)
+// ══════════════════════════════════════════════════════════
+// Nutzeranforderung: Offline-Karte soll dieselbe Detailtiefe wie die
+// Online-Karte haben. Dreistufiger Fallback:
+//   1. MBTiles-Kacheln (volle Detailtiefe, IDENTISCH zur Online-Karte,
+//      da dieselben echten Kacheln -- nur vorher heruntergeladen). Der
+//      Nutzer muss diese Datei EINMALIG selbst erzeugen (siehe
+//      deploy/download_offline_map.sh) und auf den Pi kopieren --
+//      DroneWatch selbst darf/kann keine Kartenkacheln in großem
+//      Umfang automatisiert herunterladen.
+//   2. Vereinfachte Bundesländer-Umrisse (GeoJSON, siehe unten) --
+//      greift automatisch, falls noch keine MBTiles-Datei vorhanden ist.
+//   3. Zurück zur Online-Karte, sobald die Verbindung wiederkehrt.
+let offlineTileLayer = null;
+let offlineOutlineLayer = null;
+let usingOfflineMap = false;
+let mbtilesAvailable = null; // null = noch nicht geprüft
+
+async function checkMbtilesAvailable() {
+  if (mbtilesAvailable !== null) return mbtilesAvailable;
+  try {
+    const res = await fetch('/api/offline_tiles/status');
+    const data = await res.json();
+    mbtilesAvailable = !!data.available;
+  } catch (e) {
+    mbtilesAvailable = false;
+  }
+  return mbtilesAvailable;
+}
+
+async function loadOfflineOutlineLayer() {
+  if (offlineOutlineLayer) return offlineOutlineLayer;
+  try {
+    const res = await fetch('/static/offline/germany_bundeslaender.geo.json');
+    const geo = await res.json();
+    offlineOutlineLayer = L.geoJSON(geo, {
+      style: { color: '#3a5a80', weight: 1, fillColor: '#0c1524', fillOpacity: 1 }
+    });
+  } catch (e) {
+    console.warn('Offline-Umriss-Kartendaten konnten nicht geladen werden:', e);
+  }
+  return offlineOutlineLayer;
+}
+
+function setMapModeBadge(mode) {
+  const badge = document.getElementById('map-mode-badge');
+  if (!badge) return;
+  if (mode === 'offline-full') {
+    badge.textContent = 'Offline-Karte (volle Detailtiefe, lokale Kacheln)';
+    badge.style.display = 'block';
+  } else if (mode === 'offline-outline') {
+    badge.textContent = 'Offline-Karte (nur Bundesländer-Umrisse)';
+    badge.style.display = 'block';
+  } else {
+    badge.style.display = 'none';
+  }
+}
+
+async function switchToOfflineMap() {
+  if (usingOfflineMap) return;
+  usingOfflineMap = true;
+  if (onlineTileLayer && map.hasLayer(onlineTileLayer)) map.removeLayer(onlineTileLayer);
+
+  const hasMbtiles = await checkMbtilesAvailable();
+  if (hasMbtiles) {
+    if (!offlineTileLayer) {
+      offlineTileLayer = L.tileLayer('/api/offline_tiles/{z}/{x}/{y}.png', { maxZoom: 19 });
+    }
+    if (!map.hasLayer(offlineTileLayer)) offlineTileLayer.addTo(map);
+    setMapModeBadge('offline-full');
+    toast('Keine Internetverbindung \u2013 Offline-Karte (volle Detailtiefe) aktiv', 'tlost');
+  } else {
+    const layer = await loadOfflineOutlineLayer();
+    if (layer && !map.hasLayer(layer)) layer.addTo(map);
+    setMapModeBadge('offline-outline');
+    toast('Keine Internetverbindung \u2013 nur vereinfachte Umriss-Karte verf\u00fcgbar ' +
+          '(volle Offline-Karte einrichten: siehe ANLEITUNG.md)', 'tlost');
+  }
+}
+
+function switchToOnlineMap() {
+  if (!usingOfflineMap) return;
+  usingOfflineMap = false;
+  if (offlineTileLayer && map.hasLayer(offlineTileLayer)) map.removeLayer(offlineTileLayer);
+  if (offlineOutlineLayer && map.hasLayer(offlineOutlineLayer)) map.removeLayer(offlineOutlineLayer);
+  if (onlineTileLayer && !map.hasLayer(onlineTileLayer)) onlineTileLayer.addTo(map);
+  setMapModeBadge('online');
+}
+
+// Aktive Konnektivitätsprüfung statt nur auf 'tileerror' zu warten
+// (feuert nicht in jedem Browser zuverlässig sofort bei komplettem
+// Verbindungsausfall) -- versucht gezielt, den echten Kachel-Server
+// zu erreichen, mit kurzem Timeout.
+async function checkMapConnectivity() {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    await fetch('https://tile.openstreetmap.org/0/0/0.png',
+      { mode: 'no-cors', signal: controller.signal, cache: 'no-store' });
+    clearTimeout(timer);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function updateMapConnectivity() {
+  const online = await checkMapConnectivity();
+  if (online) switchToOnlineMap();
+  else await switchToOfflineMap();
+}
+
+if (onlineTileLayer) {
+  onlineTileLayer.on('tileerror', () => { updateMapConnectivity(); });
+}
+updateMapConnectivity();
+setInterval(updateMapConnectivity, 60000); // regelmäßig neu prüfen, automatisch zurückwechseln sobald Internet wieder da ist
+
+map.on('mousemove', e => {
+  const { lat, lng } = e.latlng;
+  document.getElementById('m-cursor').textContent = lat.toFixed(5) + ', ' + lng.toFixed(5);
+  const la = Math.abs(lat), lo = Math.abs(lng);
+  document.getElementById('mcoords').textContent =
+    (lat >= 0 ? 'N' : 'S') + ' ' + (la|0) + '\u00b0' + ((la-(la|0))*60).toFixed(3) + "' " +
+    (lng >= 0 ? 'E' : 'W') + ' ' + (lo|0) + '\u00b0' + ((lo-(lo|0))*60).toFixed(3) + "'";
+});
+map.on('zoomend', () => document.getElementById('m-zoom').textContent = map.getZoom());
+
+// ══════════════════════════════════════════════════════════
+// VIEWPORT-TRACKING – meldet den sichtbaren Kartenausschnitt
+// ans Backend, damit ADS-B Daten für den gerade betrachteten
+// Bereich abgerufen werden (statt einem festen Standardpunkt).
+// ══════════════════════════════════════════════════════════
+let viewportDebounceTimer = null;
+let lastReportedViewport = null; // {lat, lon, radius_km}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371; // Erdradius in km
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a = Math.sin(dLat/2) ** 2 +
+            Math.cos(lat1 * Math.PI/180) * Math.cos(lat2 * Math.PI/180) *
+            Math.sin(dLon/2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+function viewportChangedSignificantly(next) {
+  if (!lastReportedViewport) return true;
+  // Nur exakt identische Wiederholungen unterdrücken (z.B. doppeltes
+  // moveend-Event ohne echte Änderung). KEINE proportionale Schwelle
+  // mehr – die frühere Logik verglich Bewegung relativ zum ALTEN
+  // Radius, was nach bestimmten Zoom-Out→Schwenk→Zoom-In Abfolgen
+  // dazu führen konnte, dass ein Schwenk zu einem neuen Ort fälschlich
+  // als "nicht signifikant" galt (abhängig von Zoom-Reihenfolge und
+  // Leaflets Standardverhalten, um die Mausposition statt das Karten-
+  // zentrum zu zoomen). Rate-Limiting übernehmen stattdessen robust
+  // das Debouncing hier im Client (1.2s) und ein Mindestabstand im
+  // Backend (3s) – beide zeitbasiert, ohne Richtungs-/Reihenfolge-
+  // Abhängigkeit.
+  const EPS = 0.0001; // ~11m – toleriert Fließkomma-Rundung
+  return Math.abs(next.lat - lastReportedViewport.lat) > EPS ||
+         Math.abs(next.lon - lastReportedViewport.lon) > EPS ||
+         Math.abs(next.radius_km - lastReportedViewport.radius_km) > lastReportedViewport.radius_km * 0.02;
+}
+
+function reportViewport() {
+  const bounds = map.getBounds();
+  const center = bounds.getCenter();
+  const ne = bounds.getNorthEast();
+  const radius_km = haversineKm(center.lat, center.lng, ne.lat, ne.lng);
+
+  const next = { lat: center.lat, lon: center.lng, radius_km };
+  if (!viewportChangedSignificantly(next)) return;
+  lastReportedViewport = next;
+
+  const payload = {
+    lat: center.lat, lon: center.lng, radius_km,
+    bounds: {
+      lamin: bounds.getSouth(), lamax: bounds.getNorth(),
+      lomin: bounds.getWest(),  lomax: bounds.getEast()
+    }
+  };
+  fetch('/api/viewport', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }).catch(() => { /* still – nächster Versuch beim nächsten Schwenk */ });
+}
+
+map.on('moveend', () => {
+  // Debounce: erst 1.2s nach dem letzten Schwenk/Zoom senden, damit
+  // während des Ziehens der Karte nicht bei jedem Zwischenschritt
+  // eine Anfrage rausgeht.
+  clearTimeout(viewportDebounceTimer);
+  viewportDebounceTimer = setTimeout(reportViewport, 1200);
+});
+
+// Initialen Viewport sofort melden (nicht erst nach dem ersten
+// manuellen Schwenk) – sonst bleibt der Server bis dahin auf dem
+// Konfigurations-Standardwert stehen, auch wenn z.B. keine Drohne
+// zum Auto-Zentrieren gefunden wird.
+setTimeout(reportViewport, 500);
+
+// ══════════════════════════════════════════════════════════
+// STANDORT-BUTTON – springt zum aktuellen GPS-Standort des Geräts
+// ══════════════════════════════════════════════════════════
+// WICHTIG: Browser erlauben die Geolocation-API nur in "sicherem
+// Kontext" – also über HTTPS ODER wenn die Seite von 'localhost'
+// aufgerufen wird. Öffnet man das Dashboard über die LAN-IP
+// (z.B. http://192.168.x.x:8080) von einem anderen Gerät aus, blockt
+// der Browser den Zugriff grundsätzlich – das ist keine Fehl-
+// konfiguration von DroneWatch, sondern eine Browser-Sicherheits-
+// vorgabe, die sich ohne HTTPS-Zertifikat nicht umgehen lässt.
+let locateMarker = null;
+
+function locateUser() {
+  const btn = document.getElementById('locate-btn');
+
+  if (!navigator.geolocation) {
+    toast('Standortfreigabe wird von diesem Browser nicht unterstützt.', 'tlost');
+    return;
+  }
+
+  // Unsicherer Kontext erkennen (HTTP über LAN-IP statt localhost/HTTPS)
+  const isSecure = window.isSecureContext ||
+                    location.hostname === 'localhost' ||
+                    location.hostname === '127.0.0.1';
+  if (!isSecure) {
+    toast('Standort nicht verfügbar: Browser erlauben GPS-Zugriff nur ' +
+          'über HTTPS oder "localhost". Über die Netzwerk-IP (' +
+          location.hostname + ') ist das aus Sicherheitsgründen blockiert.',
+          'tlost');
+    return;
+  }
+
+  btn.classList.remove('located', 'error');
+  btn.classList.add('locating');
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      btn.classList.remove('locating');
+      btn.classList.add('located');
+      setTimeout(() => btn.classList.remove('located'), 2000);
+
+      const { latitude, longitude, accuracy } = pos.coords;
+      map.flyTo([latitude, longitude], 14, { duration: 1.2 });
+
+      if (locateMarker) map.removeLayer(locateMarker);
+      locateMarker = L.circleMarker([latitude, longitude], {
+        radius: 8, color: '#38bdf8', weight: 2,
+        fillColor: '#0ea5e9', fillOpacity: 0.3
+      }).addTo(map).bindTooltip('Mein Standort (±' + Math.round(accuracy) + 'm)');
+
+      toast('📍 Zu deinem Standort gesprungen', 'tnew');
+      // flyTo löst 'moveend' aus, was automatisch reportViewport()
+      // ansteuert und ADS-B-Daten für den neuen Bereich nachlädt.
+    },
+    (err) => {
+      btn.classList.remove('locating');
+      btn.classList.add('error');
+      setTimeout(() => btn.classList.remove('error'), 2000);
+
+      let msg;
+      switch (err.code) {
+        case err.PERMISSION_DENIED:
+          msg = 'Standortzugriff wurde verweigert. In den Browser-' +
+                'Einstellungen für diese Seite erlauben.';
+          break;
+        case err.POSITION_UNAVAILABLE:
+          msg = 'Standort momentan nicht ermittelbar (kein GPS-Signal?).';
+          break;
+        case err.TIMEOUT:
+          msg = 'Zeitüberschreitung bei der Standortermittlung.';
+          break;
+        default:
+          msg = 'Standort konnte nicht ermittelt werden.';
+      }
+      toast(msg, 'tlost');
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+  );
+}
+
+// ══════════════════════════════════════════════════════════
+// STATE
+// ══════════════════════════════════════════════════════════
+// drones: keyed by d.id (which is the display key from server)
+// We store the full drone object and look it up by index to
+// avoid key mismatch issues when the server renames keys.
+let droneList  = [];   // ordered array of drone objects from last update
+let adsbList   = [];   // ordered array of adsb objects
+let starlinkList = []; // ordered array of starlink satellite objects
+
+let droneMarkers = {}, pilotMarkers = {}, trails = {}, trailPts = {}, hdgLines = {};
+let adsbMarkers  = {};
+let adsbTrails   = {}, adsbTrailPts = {};   // historische Flugbahn (letzte Positionen)
+let adsbPredictLines = {};                  // berechnete Vorwärts-Prognose (Kurs + Speed)
+let starlinkMarkers = {};
+let starlinkTracks = {};   // norad_id -> Array von Leaflet-Polylines (ein Eintrag pro Segment)
+let selId = null, selType = null;
+let activeTab = 'drones', activeFilter = 'all';
+let mapCentered = false, firstAdsb = true;
+const layers = { drones: true, pilots: true, trail: true, hdg: true, adsb: true, starlink: true };
+const MAX_TRAIL = 60;
+const MAX_ADSB_TRAIL = 40;
+// Prognose-Horizont: wie viele Minuten Flugzeit die Vorwärtslinie abbildet
+const ADSB_PREDICT_MINUTES = 3;
+
+// ══════════════════════════════════════════════════════════
+// CLOCK
+// ══════════════════════════════════════════════════════════
+setInterval(() => {
+  const n = new Date(), p = v => String(v).padStart(2, '0');
+  document.getElementById('clock').textContent =
+    p(n.getUTCHours()) + ':' + p(n.getUTCMinutes()) + ':' + p(n.getUTCSeconds()) + ' UTC';
+}, 1000);
+
+// ══════════════════════════════════════════════════════════
+// ICONS
+// ══════════════════════════════════════════════════════════
+function droneIcon(d, sel) {
+  const c   = sel ? '#06b6d4' : (d.online ? '#22c55e' : '#6b7280');
+  const sz  = sel ? 34 : 26;
+  const hdg = (d.location && d.location.heading_deg != null) ? d.location.heading_deg : 0;
+  const ring = sel ? '<circle cx="17" cy="17" r="11" fill="none" stroke="' + c + '" stroke-width=".5" opacity=".4"/>' : '';
+  const svg =
+    '<svg width="' + sz + '" height="' + sz + '" viewBox="0 0 34 34" fill="none">' +
+    '<g transform="rotate(' + hdg + ',17,17)">' +
+    '<line x1="17" y1="6" x2="17" y2="28" stroke="' + c + '" stroke-width="1.2" opacity=".4"/>' +
+    '<line x1="6" y1="17" x2="28" y2="17" stroke="' + c + '" stroke-width="1.2" opacity=".4"/>' +
+    '<circle cx="17" cy="7" r="2.5" fill="none" stroke="' + c + '" stroke-width="1"/>' +
+    '<circle cx="27" cy="17" r="2.5" fill="none" stroke="' + c + '" stroke-width="1"/>' +
+    '<circle cx="17" cy="27" r="2.5" fill="none" stroke="' + c + '" stroke-width="1"/>' +
+    '<circle cx="7" cy="17" r="2.5" fill="none" stroke="' + c + '" stroke-width="1"/>' +
+    '<rect x="13" y="13" width="8" height="8" rx="1" fill="#080f1a" stroke="' + c + '" stroke-width="1.4"/>' +
+    '<circle cx="17" cy="17" r="1.8" fill="' + c + '"/>' + ring +
+    '<line x1="17" y1="8" x2="17" y2="2" stroke="' + c + '" stroke-width="2" opacity=".9" stroke-linecap="round"/>' +
+    '</g></svg>';
+  return L.divIcon({ html: svg, className: '', iconSize: [sz, sz], iconAnchor: [sz/2, sz/2], popupAnchor: [0, -sz/2] });
+}
+
+function starlinkIcon(s, sel) {
+  const c  = sel ? '#c4b5fd' : '#a78bfa';
+  const sz = sel ? 22 : 16;
+  const ring = sel ? '<circle cx="12" cy="12" r="10" fill="none" stroke="' + c + '" stroke-width=".5" opacity=".4"/>' : '';
+  // Satelliten-Symbol: zentraler Rumpf + zwei Solarpanel-Flügel
+  const svg =
+    '<svg width="' + sz + '" height="' + sz + '" viewBox="0 0 24 24" fill="none">' + ring +
+    // Solarpanel links
+    '<rect x="0.5" y="9" width="7" height="6" fill="none" stroke="' + c + '" stroke-width="1.2"/>' +
+    '<line x1="2.3" y1="9" x2="2.3" y2="15" stroke="' + c + '" stroke-width=".6" opacity=".7"/>' +
+    '<line x1="4.1" y1="9" x2="4.1" y2="15" stroke="' + c + '" stroke-width=".6" opacity=".7"/>' +
+    '<line x1="5.9" y1="9" x2="5.9" y2="15" stroke="' + c + '" stroke-width=".6" opacity=".7"/>' +
+    // Solarpanel rechts
+    '<rect x="16.5" y="9" width="7" height="6" fill="none" stroke="' + c + '" stroke-width="1.2"/>' +
+    '<line x1="18.3" y1="9" x2="18.3" y2="15" stroke="' + c + '" stroke-width=".6" opacity=".7"/>' +
+    '<line x1="20.1" y1="9" x2="20.1" y2="15" stroke="' + c + '" stroke-width=".6" opacity=".7"/>' +
+    '<line x1="21.9" y1="9" x2="21.9" y2="15" stroke="' + c + '" stroke-width=".6" opacity=".7"/>' +
+    // Verbindungsstreben
+    '<line x1="7.5" y1="12" x2="9" y2="12" stroke="' + c + '" stroke-width="1"/>' +
+    '<line x1="15" y1="12" x2="16.5" y2="12" stroke="' + c + '" stroke-width="1"/>' +
+    // Zentraler Rumpf
+    '<rect x="9" y="9.5" width="6" height="5" rx="0.8" fill="' + c + '" opacity=".95"/>' +
+    '</svg>';
+  return L.divIcon({ html: svg, className: '', iconSize: [sz,sz], iconAnchor: [sz/2,sz/2], popupAnchor: [0,-sz/2] });
+}
+
+function pilotIcon() {
+  const svg =
+    '<svg width="18" height="18" viewBox="0 0 18 18" fill="none">' +
+    '<circle cx="9" cy="9" r="7" fill="none" stroke="#f59e0b" stroke-width="1" opacity=".7"/>' +
+    '<circle cx="9" cy="9" r="2" fill="#f59e0b"/>' +
+    '<line x1="9" y1="2" x2="9" y2="5" stroke="#f59e0b" stroke-width="1" opacity=".5"/>' +
+    '<line x1="9" y1="13" x2="9" y2="16" stroke="#f59e0b" stroke-width="1" opacity=".5"/>' +
+    '<line x1="2" y1="9" x2="5" y2="9" stroke="#f59e0b" stroke-width="1" opacity=".5"/>' +
+    '<line x1="13" y1="9" x2="16" y2="9" stroke="#f59e0b" stroke-width="1" opacity=".5"/>' +
+    '</svg>';
+  return L.divIcon({ html: svg, className: '', iconSize: [18,18], iconAnchor: [9,9] });
+}
+
+function adsbIcon(a, sel) {
+  const c   = sel ? '#fbbf24' : '#d97706';
+  const sz  = sel ? 30 : 22;
+  const hdg = a.heading || 0;
+  const ring = sel ? '<circle cx="12" cy="12" r="9" fill="none" stroke="' + c + '" stroke-width=".4" opacity=".4"/>' : '';
+  // Realistisches Flugzeug-Symbol von oben: Rumpf, Tragflächen, Leitwerk
+  // Nase zeigt nach Norden (0°), rotate() dreht auf tatsächlichen Heading
+  const svg =
+    '<svg width="' + sz + '" height="' + sz + '" viewBox="0 0 24 24" fill="none">' +
+    '<g transform="rotate(' + hdg + ',12,12)">' + ring +
+    // Rumpf (Nase oben, Heck unten)
+    '<path d="M12 1.5 C12.9 1.5 13.4 2.3 13.4 3.4 L13.1 13 L12.9 20.5 C12.9 21.3 12.6 21.8 12 21.8 C11.4 21.8 11.1 21.3 11.1 20.5 L10.9 13 L10.6 3.4 C10.6 2.3 11.1 1.5 12 1.5 Z" ' +
+      'fill="' + c + '" opacity=".95"/>' +
+    // Haupttragflächen (breiter Sweep in der Mitte)
+    '<path d="M12 10.8 L22.3 15.3 C22.7 15.5 22.7 16.3 22.2 16.4 L12.6 14.2 L11.4 14.2 L1.8 16.4 C1.3 16.3 1.3 15.5 1.7 15.3 L12 10.8 Z" ' +
+      'fill="' + c + '" opacity=".95"/>' +
+    // Leitwerk (kleinere Flügel am Heck)
+    '<path d="M12 17.6 L18 20.6 C18.3 20.75 18.25 21.2 17.9 21.25 L12.7 20.3 L11.3 20.3 L6.1 21.25 C5.75 21.2 5.7 20.75 6 20.6 L12 17.6 Z" ' +
+      'fill="' + c + '" opacity=".85"/>' +
+    '</g></svg>';
+  return L.divIcon({ html: svg, className: '', iconSize: [sz,sz], iconAnchor: [sz/2,sz/2], popupAnchor: [0,-sz/2] });
+}
+
+// ══════════════════════════════════════════════════════════
+// POPUP HELPERS
+// ══════════════════════════════════════════════════════════
+function esc(s) {
+  // Escape string for safe use in onclick attributes
+  return String(s || '').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+}
+
+function dronePopup(d) {
+  const loc = d.location || {}, bid = d.basic_id || {}, sid = d.self_id || {};
+  const id  = bid.uas_id || d.id;
+  return '<div style="min-width:190px">' +
+    '<div class="lp-title">' + id.substring(0,22) + '</div>' +
+    (sid.description ? '<div style="font-family:var(--mono);font-size:8px;color:var(--am2);margin-bottom:5px">' + sid.description + '</div>' : '') +
+    '<div class="lp-row"><span>Status</span><span class="lp-v">' + (loc.status||'—') + '</span></div>' +
+    '<div class="lp-row"><span>H\u00f6he</span><span class="lp-v">' + (loc.altitude_geodetic_m != null ? loc.altitude_geodetic_m + ' m' : '—') + '</span></div>' +
+    '<div class="lp-row"><span>Speed</span><span class="lp-v">' + (loc.speed_kmh != null ? loc.speed_kmh + ' km/h' : '—') + '</span></div>' +
+    '<div class="lp-row"><span>Heading</span><span class="lp-v">' + (loc.heading_deg != null ? loc.heading_deg + '\u00b0' : '—') + '</span></div>' +
+    '<div class="lp-row"><span>V-Speed</span><span class="lp-v">' + (loc.vertical_speed_mps != null ? loc.vertical_speed_mps + ' m/s' : '—') + '</span></div>' +
+    '<div class="lp-btn"><button onclick="selectDroneById(\'' + esc(d.id) + '\')">Details \u2192</button></div>' +
+    '</div>';
+}
+
+function adsbPopup(a) {
+  return '<div style="min-width:170px">' +
+    '<div class="lp-title" style="color:var(--am2)">' + (a.callsign || a.icao || '—') + '</div>' +
+    '<div class="lp-row"><span>ICAO</span><span class="lp-v">' + (a.icao||'—') + '</span></div>' +
+    '<div class="lp-row"><span>H\u00f6he</span><span class="lp-v">' + (a.alt_m != null ? a.alt_m + ' m' : '—') + '</span></div>' +
+    '<div class="lp-row"><span>Speed</span><span class="lp-v">' + (a.speed_kmh != null ? a.speed_kmh + ' km/h' : '—') + '</span></div>' +
+    '<div class="lp-row"><span>Heading</span><span class="lp-v">' + (a.heading != null ? a.heading + '\u00b0' : '—') + '</span></div>' +
+    '<div class="lp-row"><span>Squawk</span><span class="lp-v">' + (a.squawk||'—') + '</span></div>' +
+    '<div class="lp-btn"><button onclick="selectAdsbById(\'' + esc(a.icao||a.callsign) + '\')">Details \u2192</button></div>' +
+    '</div>';
+}
+
+function starlinkPopup(s) {
+  return '<div style="min-width:170px">' +
+    '<div class="lp-title" style="color:var(--pu2)">' + (s.name||'—') + '</div>' +
+    '<div class="lp-row"><span>NORAD-ID</span><span class="lp-v">' + (s.norad_id||'—') + '</span></div>' +
+    '<div class="lp-row"><span>H\u00f6he</span><span class="lp-v">' + (s.alt_km != null ? s.alt_km + ' km' : '—') + '</span></div>' +
+    '<div class="lp-row"><span>Speed</span><span class="lp-v">' + (s.speed_kmh != null ? s.speed_kmh.toLocaleString('de-DE') + ' km/h' : '—') + '</span></div>' +
+    '<div class="lp-btn"><button onclick="selectStarlinkById(' + (s.norad_id) + ')">Details \u2192</button></div>' +
+    '</div>';
+}
+
+// ══════════════════════════════════════════════════════════
+// MARKER MANAGEMENT
+// ══════════════════════════════════════════════════════════
+function updateDroneMarkers(list) {
+  const seen = new Set();
+  list.forEach(d => {
+    const loc = d.location || {};
+    if (loc.latitude == null || loc.longitude == null) return;
+    const id  = d.id;
+    seen.add(id);
+    const ll  = [loc.latitude, loc.longitude];
+    const sel = (id === selId && selType === 'drone');
+
+    // Marker
+    if (droneMarkers[id]) {
+      droneMarkers[id].setLatLng(ll);
+      droneMarkers[id].setIcon(droneIcon(d, sel));
+      droneMarkers[id].setPopupContent(dronePopup(d));
+    } else {
+      const m = L.marker(ll, { icon: droneIcon(d, sel) }).addTo(map);
+      m.bindPopup(dronePopup(d));
+      // Use closure-safe id via dataset approach
+      m.on('click', () => selectDroneById(id));
+      droneMarkers[id] = m;
+    }
+    if (!layers.drones) droneMarkers[id].remove(); else droneMarkers[id].addTo(map);
+
+    // Trail
+    if (!trailPts[id]) trailPts[id] = [];
+    const pts  = trailPts[id];
+    const last = pts[pts.length - 1];
+    if (!last || last[0] !== loc.latitude || last[1] !== loc.longitude) {
+      pts.push(ll);
+      if (pts.length > MAX_TRAIL) pts.shift();
+    }
+    if (trails[id]) trails[id].setLatLngs(pts);
+    else trails[id] = L.polyline(pts, { color: sel ? '#06b6d4' : '#22c55e', weight: 1, opacity: .4, dashArray: '3,3' }).addTo(map);
+    if (!layers.trail) trails[id].remove(); else trails[id].addTo(map);
+
+    // Heading line
+    const hdg = loc.heading_deg;
+    if (hdg != null) {
+      const len = 0.0006, rad = hdg * Math.PI / 180;
+      const p2  = [loc.latitude + Math.cos(rad) * len, loc.longitude + Math.sin(rad) * len];
+      if (hdgLines[id]) hdgLines[id].setLatLngs([ll, p2]);
+      else hdgLines[id] = L.polyline([ll, p2], { color: sel ? '#06b6d4' : '#38bdf8', weight: 1.8, opacity: .75 }).addTo(map);
+      if (!layers.hdg) hdgLines[id].remove(); else hdgLines[id].addTo(map);
+    }
+
+    // Pilot marker
+    const sys = d.system || {};
+    if (sys.operator_latitude != null && sys.operator_longitude != null) {
+      const pll = [sys.operator_latitude, sys.operator_longitude];
+      if (pilotMarkers[id]) {
+        pilotMarkers[id].setLatLng(pll);
+      } else {
+        const pm = L.marker(pll, { icon: pilotIcon() }).addTo(map);
+        const label = ((d.basic_id && d.basic_id.uas_id) || id).substring(0, 12);
+        pm.bindTooltip('Pilot: ' + label);
+        pilotMarkers[id] = pm;
+      }
+      if (!layers.pilots) pilotMarkers[id].remove(); else pilotMarkers[id].addTo(map);
+    }
+  });
+
+  // Remove stale
+  Object.keys(droneMarkers).forEach(id => {
+    if (!seen.has(id)) {
+      [droneMarkers, pilotMarkers, trails, hdgLines].forEach(col => {
+        if (col[id]) { map.removeLayer(col[id]); delete col[id]; }
+      });
+      delete trailPts[id];
+    }
+  });
+}
+
+function updateAdsbMarkers(list) {
+  const seen = new Set();
+  list.forEach(a => {
+    if (a.lat == null || a.lon == null) return;
+    const id  = a.icao || a.callsign;
+    if (!id) return;
+    seen.add(id);
+    const ll  = [a.lat, a.lon];
+    const sel = (id === selId && selType === 'adsb');
+
+    // Marker
+    if (adsbMarkers[id]) {
+      adsbMarkers[id].setLatLng(ll);
+      adsbMarkers[id].setIcon(adsbIcon(a, sel));
+      adsbMarkers[id].setPopupContent(adsbPopup(a));
+    } else {
+      const m = L.marker(ll, { icon: adsbIcon(a, sel) }).addTo(map);
+      m.bindPopup(adsbPopup(a));
+      m.on('click', () => selectAdsbById(id));
+      adsbMarkers[id] = m;
+    }
+    if (!layers.adsb) adsbMarkers[id].remove(); else adsbMarkers[id].addTo(map);
+
+    // Historische Flugbahn (letzte empfangene Positionen)
+    if (!adsbTrailPts[id]) adsbTrailPts[id] = [];
+    const tpts = adsbTrailPts[id];
+    const tlast = tpts[tpts.length - 1];
+    if (!tlast || tlast[0] !== a.lat || tlast[1] !== a.lon) {
+      tpts.push(ll);
+      if (tpts.length > MAX_ADSB_TRAIL) tpts.shift();
+    }
+    if (adsbTrails[id]) {
+      adsbTrails[id].setLatLngs(tpts);
+    } else {
+      adsbTrails[id] = L.polyline(tpts, {
+        color: sel ? '#fbbf24' : '#d97706', weight: 1, opacity: .35, dashArray: '2,4'
+      }).addTo(map);
+    }
+    if (!layers.adsb) adsbTrails[id].remove(); else adsbTrails[id].addTo(map);
+
+    // Voraussichtliche Flugbahn: geradlinige Prognose basierend auf
+    // aktuellem Kurs (heading) und Geschwindigkeit (speed_kmh) für die
+    // nächsten ADSB_PREDICT_MINUTES Minuten. Rein geometrische Schätzung
+    // (keine Kurven/Steig-/Sinkflug berücksichtigt) — dient der groben
+    // Einschätzung, wo das Flugzeug als nächstes sein könnte.
+    if (a.heading != null && a.speed_kmh != null && a.speed_kmh > 5) {
+      const distKm   = (a.speed_kmh / 60) * ADSB_PREDICT_MINUTES;
+      // Grobe Umrechnung km -> Grad (111.32 km pro Breitengrad, Längengrad
+      // mit cos(lat) gestaucht). Für kurze Prognosestrecken ausreichend genau.
+      const latRad   = a.lat * Math.PI / 180;
+      const kmPerDegLat = 111.32;
+      const kmPerDegLon = 111.32 * Math.cos(latRad);
+      const rad      = a.heading * Math.PI / 180;
+      const dLat     = (distKm * Math.cos(rad)) / kmPerDegLat;
+      const dLon     = (distKm * Math.sin(rad)) / (kmPerDegLon || 0.0001);
+      const predEnd  = [a.lat + dLat, a.lon + dLon];
+
+      if (adsbPredictLines[id]) {
+        adsbPredictLines[id].setLatLngs([ll, predEnd]);
+      } else {
+        adsbPredictLines[id] = L.polyline([ll, predEnd], {
+          color: sel ? '#fbbf24' : '#f59e0b',
+          weight: sel ? 2.2 : 1.6,
+          opacity: .8,
+          dashArray: '6,5'
+        }).addTo(map);
+      }
+      if (!layers.adsb) adsbPredictLines[id].remove(); else adsbPredictLines[id].addTo(map);
+    } else if (adsbPredictLines[id]) {
+      // Keine Heading/Speed-Daten mehr -> Prognoselinie entfernen
+      map.removeLayer(adsbPredictLines[id]);
+      delete adsbPredictLines[id];
+    }
+  });
+
+  // Veraltete Marker/Linien entfernen
+  Object.keys(adsbMarkers).forEach(id => {
+    if (!seen.has(id)) {
+      [adsbMarkers, adsbTrails, adsbPredictLines].forEach(col => {
+        if (col[id]) { map.removeLayer(col[id]); delete col[id]; }
+      });
+      delete adsbTrailPts[id];
+    }
+  });
+}
+
+function updateStarlinkMarkers(list) {
+  const seen = new Set();
+  list.forEach(s => {
+    if (s.lat == null || s.lon == null) return;
+    const id = s.norad_id;
+    if (id == null) return;
+    seen.add(id);
+    const ll  = [s.lat, s.lon];
+    const sel = (id === selId && selType === 'starlink');
+
+    if (starlinkMarkers[id]) {
+      starlinkMarkers[id].setLatLng(ll);
+      starlinkMarkers[id].setIcon(starlinkIcon(s, sel));
+      starlinkMarkers[id].setPopupContent(starlinkPopup(s));
+    } else {
+      const m = L.marker(ll, { icon: starlinkIcon(s, sel) }).addTo(map);
+      m.bindPopup(starlinkPopup(s));
+      m.on('click', () => selectStarlinkById(id));
+      starlinkMarkers[id] = m;
+    }
+    if (!layers.starlink) starlinkMarkers[id].remove(); else starlinkMarkers[id].addTo(map);
+
+    // Vorausberechnete Flugbahn (mehrere Segmente wegen möglicher
+    // Datumsgrenzen-Kreuzung – jedes Segment wird als eigene Polylinie
+    // gezeichnet statt einer durchgehenden Linie über die ganze Karte).
+    if (starlinkTracks[id]) {
+      starlinkTracks[id].forEach(line => map.removeLayer(line));
+    }
+    starlinkTracks[id] = [];
+    const track = s.ground_track || [];
+    track.forEach(segment => {
+      if (segment.length < 2) return;
+      const line = L.polyline(segment, {
+        color: sel ? '#c4b5fd' : '#a78bfa',
+        weight: sel ? 2 : 1.3,
+        opacity: 0.55,
+        dashArray: '4,5'
+      });
+      if (layers.starlink) line.addTo(map);
+      starlinkTracks[id].push(line);
+    });
+  });
+
+  // Veraltete Marker entfernen (Satellit außerhalb Kartenausschnitt/Reichweite)
+  Object.keys(starlinkMarkers).forEach(id => {
+    // Object-Keys sind Strings, norad_id ist number -> beide Formen vergleichen
+    if (!seen.has(Number(id)) && !seen.has(id)) {
+      map.removeLayer(starlinkMarkers[id]);
+      delete starlinkMarkers[id];
+      if (starlinkTracks[id]) {
+        starlinkTracks[id].forEach(line => map.removeLayer(line));
+        delete starlinkTracks[id];
+      }
+    }
+  });
+}
+
+// ══════════════════════════════════════════════════════════
+// RENDER LISTS
+// ══════════════════════════════════════════════════════════
+function srcTag(src) {
+  if (!src) return 'tdemo';
+  const s = src.toLowerCase();
+  if (s.includes('wifi') || s.includes('wi-fi')) return 'twifi';
+  if (s.includes('bluetooth') || s.includes('bt')) return 'tbt';
+  return 'tdemo';
+}
+function srcLabel(src) {
+  if (!src) return 'Demo';
+  return src.split(' ')[0];
+}
+
+function renderDroneList() {
+  const el   = document.getElementById('drone-list');
+  const list = droneList.filter(d => {
+    if (activeFilter === 'online')  return d.online;
+    if (activeFilter === 'wifi')    return (d.source || '').toLowerCase().includes('wifi');
+    if (activeFilter === 'bt')      return (d.source || '').toLowerCase().includes('bluetooth');
+    return true;
+  });
+  document.getElementById('list-cnt').textContent = list.length + ' Systeme';
+  if (!list.length) {
+    el.innerHTML = '<div class="empty">Keine UAS erkannt</div>';
+    return;
+  }
+  // Build HTML using array join — safe string interpolation via helper
+  const rows = list.map(d => {
+    const loc   = d.location || {}, bid = d.basic_id || {}, sid = d.self_id || {};
+    const label = bid.ua_type ? bid.ua_type.split('/')[0] : '?';
+    const dispId = (bid.uas_id || d.id).substring(0, 24);
+    const lat   = loc.latitude  != null ? loc.latitude.toFixed(5)  : '—';
+    const lon   = loc.longitude != null ? loc.longitude.toFixed(5) : '—';
+    const alt   = loc.altitude_geodetic_m != null ? loc.altitude_geodetic_m.toFixed(0) + ' m' : '— m';
+    const spd   = loc.speed_kmh  != null ? loc.speed_kmh  + ' km/h' : '—';
+    const hdg   = loc.heading_deg != null ? loc.heading_deg + '\u00b0' : '—';
+    const isSel = (d.id === selId && selType === 'drone');
+    // Safe data attribute for click — avoids all quote escaping in onclick
+    return '<div class="di' + (isSel ? ' sel' : '') + '" data-did="' + d.id.replace(/"/g,'&quot;') + '">' +
+      '<div class="dsb ' + (d.online ? 'on' : 'off') + '"></div>' +
+      '<div class="di-info">' +
+        '<div class="di-id">' + dispId + '</div>' +
+        '<div class="di-tags">' +
+          '<span class="tag tgray">' + label + '</span>' +
+          '<span class="tag ' + srcTag(d.source) + '">' + srcLabel(d.source) + '</span>' +
+          (d.rssi != null ? '<span class="tag tgray">' + d.rssi + ' dBm</span>' : '') +
+        '</div>' +
+        (sid.description ? '<div class="di-name">' + sid.description + '</div>' : '') +
+        '<div class="di-coord">' + lat + ', ' + lon + '</div>' +
+      '</div>' +
+      '<div class="di-ra">' +
+        '<div class="di-alt">' + alt + '</div>' +
+        '<div class="di-spd">' + spd + '</div>' +
+        '<div class="di-hdg">' + hdg + '</div>' +
+      '</div>' +
+      '</div>';
+  });
+  el.innerHTML = rows.join('');
+
+  // Attach click handlers via addEventListener — no inline onclick, no escaping issues
+  el.querySelectorAll('.di').forEach(row => {
+    row.addEventListener('click', () => selectDroneById(row.dataset.did));
+  });
+}
+
+function renderAdsbList() {
+  const el = document.getElementById('adsb-list');
+  if (!adsbList.length) {
+    el.innerHTML = '<div class="empty">Kein ADS-B Empfang</div>';
+    return;
+  }
+  const rows = adsbList.map(a => {
+    const id  = a.icao || a.callsign || '';
+    const sel = (id === selId && selType === 'adsb');
+    return '<div class="ai' + (sel ? ' sel' : '') + '" data-aid="' + id.replace(/"/g,'&quot;') + '">' +
+      '<div class="ai-dot"></div>' +
+      '<div class="ai-info">' +
+        '<div class="ai-cs">' + (a.callsign || '—') + '</div>' +
+        '<div class="ai-icao">ICAO: ' + (a.icao || '—') + ' &middot; ' + (a.squawk || '—') + '</div>' +
+        '<div class="ai-coord">' + (a.lat != null ? a.lat.toFixed(4) : '—') + ', ' + (a.lon != null ? a.lon.toFixed(4) : '—') + '</div>' +
+      '</div>' +
+      '<div class="ai-ra">' +
+        '<div class="ai-alt">' + (a.alt_m != null ? a.alt_m + ' m' : '—') + '</div>' +
+        '<div class="ai-spd">' + (a.speed_kmh != null ? a.speed_kmh + ' km/h' : '—') + '</div>' +
+      '</div>' +
+      '</div>';
+  });
+  el.innerHTML = rows.join('');
+  el.querySelectorAll('.ai').forEach(row => {
+    row.addEventListener('click', () => selectAdsbById(row.dataset.aid));
+  });
+}
+
+function renderStarlinkList() {
+  const el = document.getElementById('starlink-list');
+  if (!starlinkList.length) {
+    el.innerHTML = '<div class="empty">Keine Satelliten im sichtbaren Kartenausschnitt</div>';
+    return;
+  }
+  const rows = starlinkList.map(s => {
+    const id  = s.norad_id;
+    const sel = (id === selId && selType === 'starlink');
+    return '<div class="si' + (sel ? ' sel' : '') + '" data-nid="' + id + '">' +
+      '<div class="si-dot"></div>' +
+      '<div class="si-info">' +
+        '<div class="si-name">' + (s.name || '—') + '</div>' +
+        '<div class="si-norad">NORAD ' + id + '</div>' +
+        '<div class="si-coord">' + (s.lat != null ? s.lat.toFixed(3) : '—') + ', ' + (s.lon != null ? s.lon.toFixed(3) : '—') + '</div>' +
+      '</div>' +
+      '<div class="si-ra">' +
+        '<div class="si-alt">' + (s.alt_km != null ? s.alt_km + ' km' : '—') + '</div>' +
+        '<div class="si-spd">' + (s.speed_kmh != null ? s.speed_kmh.toLocaleString('de-DE') + ' km/h' : '—') + '</div>' +
+      '</div>' +
+      '</div>';
+  });
+  el.innerHTML = rows.join('');
+  el.querySelectorAll('.si').forEach(row => {
+    row.addEventListener('click', () => selectStarlinkById(Number(row.dataset.nid)));
+  });
+}
+
+// ══════════════════════════════════════════════════════════
+// SELECTION
+// ══════════════════════════════════════════════════════════
+function selectDroneById(id) {
+  const d = droneList.find(x => x.id === id);
+  if (!d) return;
+  selId   = id;
+  selType = 'drone';
+  const loc = d.location || {};
+  if (loc.latitude != null) {
+    map.flyTo([loc.latitude, loc.longitude], Math.max(map.getZoom(), 15), { duration: 0.8 });
+  }
+  showDroneDetail(d);
+  renderDroneList();
+  // Update marker icons
+  Object.keys(droneMarkers).forEach(mid => {
+    const dd = droneList.find(x => x.id === mid);
+    if (dd && droneMarkers[mid]) droneMarkers[mid].setIcon(droneIcon(dd, mid === id));
+    if (trails[mid]) trails[mid].setStyle({ color: mid === id ? '#06b6d4' : '#22c55e' });
+  });
+}
+
+function selectAdsbById(id) {
+  const a = adsbList.find(x => (x.icao || x.callsign) === id);
+  if (!a) return;
+  selId   = id;
+  selType = 'adsb';
+  if (a.lat != null) {
+    map.flyTo([a.lat, a.lon], Math.max(map.getZoom(), 12), { duration: 0.8 });
+  }
+  showAdsbDetail(a);
+  renderAdsbList();
+  Object.keys(adsbMarkers).forEach(mid => {
+    const aa = adsbList.find(x => (x.icao || x.callsign) === mid);
+    if (aa && adsbMarkers[mid]) adsbMarkers[mid].setIcon(adsbIcon(aa, mid === id));
+  });
+}
+
+function selectStarlinkById(id) {
+  // norad_id ist number, aber Object.keys()-Vergleiche liefern immer
+  // Strings – daher konsequent auf Number normalisieren.
+  id = Number(id);
+  const s = starlinkList.find(x => x.norad_id === id);
+  if (!s) return;
+  selId   = id;
+  selType = 'starlink';
+  if (s.lat != null) {
+    map.flyTo([s.lat, s.lon], Math.max(map.getZoom(), 6), { duration: 0.8 });
+  }
+  showStarlinkDetail(s);
+  renderStarlinkList();
+  Object.keys(starlinkMarkers).forEach(mid => {
+    const ss = starlinkList.find(x => x.norad_id === Number(mid));
+    if (ss && starlinkMarkers[mid]) starlinkMarkers[mid].setIcon(starlinkIcon(ss, Number(mid) === id));
+  });
+}
+
+// These are called from Leaflet popup buttons (still need global scope)
+window.selectDroneById    = selectDroneById;
+window.selectAdsbById     = selectAdsbById;
+window.selectStarlinkById = selectStarlinkById;
+
+function closeDetail() {
+  document.getElementById('detail').classList.remove('vis');
+  selId   = null;
+  selType = null;
+  renderDroneList();
+  renderAdsbList();
+  renderStarlinkList();
+  Object.keys(droneMarkers).forEach(id => {
+    const dd = droneList.find(x => x.id === id);
+    if (dd && droneMarkers[id]) droneMarkers[id].setIcon(droneIcon(dd, false));
+    if (trails[id]) trails[id].setStyle({ color: '#22c55e' });
+  });
+  Object.keys(adsbMarkers).forEach(id => {
+    const aa = adsbList.find(x => (x.icao || x.callsign) === id);
+    if (aa && adsbMarkers[id]) adsbMarkers[id].setIcon(adsbIcon(aa, false));
+  });
+  Object.keys(starlinkMarkers).forEach(id => {
+    const ss = starlinkList.find(x => x.norad_id === Number(id));
+    if (ss && starlinkMarkers[id]) starlinkMarkers[id].setIcon(starlinkIcon(ss, false));
+  });
+}
+
+// ══════════════════════════════════════════════════════════
+// DETAIL PANELS
+// ══════════════════════════════════════════════════════════
+// Escaping für Werte aus nicht-vertrauenswürdigen Quellen (z.B. rohe
+// Funk-Payloads wie dji_droneid_ext.candidate_strings) -- verhindert,
+// dass ein gezielt präparierter Beacon mit z.B. '<script>' im
+// druckbaren ASCII-Bereich als HTML/JS interpretiert wird, bevor es
+// per innerHTML eingefügt wird.
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+function showDroneDetail(d) {
+  // Der Server sendet Live-Updates JEDE SEKUNDE (_broadcast_loop). Ohne
+  // diese Sicherung würde d-body.innerHTML unten das Typ-Eingabefeld
+  // bei jedem Update komplett neu erzeugen -- Fokus UND getippter Text
+  // wären sofort wieder weg (genau das vom Nutzer beobachtete Problem:
+  // "ich konnte nichts eintippen"). Zustand vor dem Neuaufbau sichern,
+  // danach wiederherstellen.
+  const prevInput = document.getElementById('type-input');
+  const hadFocus = prevInput && document.activeElement === prevInput;
+  const prevValue = prevInput ? prevInput.value : '';
+  const prevSelStart = prevInput ? prevInput.selectionStart : null;
+  const prevSelEnd = prevInput ? prevInput.selectionEnd : null;
+  // Gleicher Grund: "Weitere Felder" würde sonst bei jedem Sekunden-
+  // Update wieder zuklappen, sobald der Nutzer sie geöffnet hat.
+  const prevDetails = document.querySelector('#d-body .dsec-collapse');
+  const detailsWasOpen = prevDetails ? prevDetails.open : false;
+
+  const bid = d.basic_id || {}, loc = d.location || {}, sid = d.self_id || {};
+  const sys = d.system   || {}, oid = d.operator_id || {}, auth = d.auth || {};
+  const dji = d.dji_droneid_ext || {};
+  const uas_id = bid.uas_id || d.id;
+  document.getElementById('detail').classList.add('vis');
+  document.getElementById('d-hid').textContent = uas_id.substring(0, 28);
+  const sc = loc.status === 'Airborne' ? 'air' : loc.status === 'Emergency' ? 'emer' : 'gnd';
+
+  let html = '<div class="dsec"><div class="dsec-t">Identifikation</div><div class="dgrid">' +
+    '<div class="drow full"><div class="dk">UAS ID</div><div class="dv hi">' + (uas_id||'—') + '</div></div>' +
+    '<div class="drow"><div class="dk">ID Typ</div><div class="dv">' + (bid.id_type||'—') + '</div></div>' +
+    '<div class="drow"><div class="dk">UA Typ</div><div class="dv">' + (bid.ua_type||'—') + '</div></div>' +
+    (sid.description ? '<div class="drow full"><div class="dk">Bezeichnung</div><div class="dv am">' + sid.description + '</div></div>' : '') +
+    (oid.operator_id ? '<div class="drow full"><div class="dk">Pilot-ID</div><div class="dv">' + oid.operator_id + '</div></div>' : '') +
+    '</div></div>';
+
+  // Drohnentyp: bestätigt (known_type) / Vorschlag (suggested_type,
+  // Ähnlichkeits-Heuristik) / manuelle Zuweisung -- seit 1.5.0.
+  const idForAssign = escapeHtml(uas_id).replace(/'/g, "\\'");
+  html += '<div class="dsec"><div class="dsec-t">Drohnentyp</div><div class="dgrid">';
+  if (d.known_type) {
+    html += '<div class="drow full"><div class="dk">Typ (best\u00e4tigt)</div><div class="dv am">' + escapeHtml(d.known_type) + '</div></div>';
+  } else if (d.suggested_type) {
+    const st = d.suggested_type;
+    const stEsc = escapeHtml(st.suggested_type).replace(/'/g, "\\'");
+    html += '<div class="drow full"><div class="dk">Typ (Vorschlag, unbest\u00e4tigt)</div><div class="dv">' +
+      escapeHtml(st.suggested_type) +
+      '<button class="mini-btn" onclick="acceptSuggestedType(\'' + idForAssign + '\',\'' + stEsc + '\')">\u00dcbernehmen</button>' +
+      '</div></div>' +
+      '<div class="drow full"><div class="dk">Basis des Vorschlags</div><div class="dv gn">\u00c4hnliche ID bereits bekannt (' +
+      st.common_prefix_len + ' gemeinsame Anfangszeichen) \u2013 keine Garantie</div></div>';
+  } else {
+    html += '<div class="drow full"><div class="dk">Typ</div><div class="dv">unbekannt</div></div>';
+  }
+  html += '<div class="drow full"><div class="dk">Manuell setzen</div><div class="dv">' +
+    '<input type="text" class="type-input" id="type-input" placeholder="z.B. DJI Mini 4 Pro">' +
+    '<button class="mini-btn" onclick="assignDroneType(\'' + idForAssign + '\')">Speichern</button>' +
+    '</div></div>';
+  html += '</div></div>';
+
+  html += '<div class="dsec"><div class="dsec-t">Position &amp; Bewegung</div><div class="dgrid">' +
+    '<div class="drow"><div class="dk">Status</div><div class="dv"><span class="sbadge ' + sc + '">' + (loc.status||'—') + '</span></div></div>' +
+    '<div class="drow"><div class="dk">Heading</div><div class="dv hi">' + (loc.heading_deg != null ? loc.heading_deg + '\u00b0' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">H\u00f6he geo.</div><div class="dv hi">' + (loc.altitude_geodetic_m != null ? loc.altitude_geodetic_m + ' m' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">H\u00f6he Luftdr.</div><div class="dv">' + (loc.altitude_pressure_m != null ? loc.altitude_pressure_m + ' m' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">H\u00f6he \u00fc. ' + (loc.height_reference||'Start') + '</div><div class="dv">' + (loc.height_m != null ? loc.height_m + ' m' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Latitude</div><div class="dv">' + (loc.latitude != null ? loc.latitude.toFixed(7) : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Longitude</div><div class="dv">' + (loc.longitude != null ? loc.longitude.toFixed(7) : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Speed</div><div class="dv">' + (loc.speed_mps != null ? loc.speed_mps + ' m/s (' + loc.speed_kmh + ' km/h)' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">V-Speed</div><div class="dv">' + (loc.vertical_speed_mps != null ? loc.vertical_speed_mps + ' m/s' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Horiz. Genau.</div><div class="dv gn">' + (loc.horiz_accuracy||'—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Vert. Genau.</div><div class="dv gn">' + (loc.vert_accuracy||'—') + '</div></div>' +
+    '</div></div>';
+
+  if (sys.operator_latitude != null || sys.eu_category) {
+    html += '<div class="dsec"><div class="dsec-t">Pilot &amp; Betrieb</div><div class="dgrid">';
+    if (sys.operator_latitude != null) {
+      html += '<div class="drow"><div class="dk">Pilot Lat</div><div class="dv">' + sys.operator_latitude.toFixed(6) + '</div></div>' +
+        '<div class="drow"><div class="dk">Pilot Lon</div><div class="dv">' + sys.operator_longitude.toFixed(6) + '</div></div>' +
+        '<div class="drow"><div class="dk">Pilot H\u00f6he</div><div class="dv">' + sys.operator_altitude_geodetic + ' m</div></div>' +
+        '<div class="drow"><div class="dk">Pilot Pos.-Typ</div><div class="dv">' + (sys.operator_location_type||'—') + '</div></div>';
+    }
+  if (sys.eu_category) {
+      html += '<div class="drow"><div class="dk">EU Kategorie</div><div class="dv am">' + sys.eu_category + '</div></div>' +
+        '<div class="drow"><div class="dk">EU Klasse</div><div class="dv">' + (sys.eu_class||'—') + '</div></div>' +
+        '<div class="drow"><div class="dk">Betriebsradius</div><div class="dv">' + (sys.area_radius_m||'—') + ' m</div></div>' +
+        '<div class="drow"><div class="dk">Max. H\u00f6he</div><div class="dv">' + (sys.area_ceiling_m||'—') + ' m</div></div>';
+    }
+    html += '</div></div>';
+  }
+
+  // DJI-DroneID (proprietär, unverifiziert) -- seit 1.4.0. Bewusst als
+  // "unverifiziert" gekennzeichnet: keine offizielle Spezifikation für
+  // dieses Format vorhanden, nur heuristisch extrahierte Klartext-
+  // Kennungen aus einem größeren Vendor-IE-Block (siehe main.py,
+  // _extract_printable_strings). Nur anzeigen, wenn tatsächlich etwas
+  // gefunden wurde.
+  if (dji.candidate_strings && dji.candidate_strings.length) {
+    html += '<div class="dsec"><div class="dsec-t">DJI DroneID (propriet\u00e4r, unverifiziert)</div><div class="dgrid">' +
+      '<div class="drow full"><div class="dk">Hinweis</div><div class="dv">Heuristisch extrahierte Klartext-Kennungen aus einem propriet\u00e4ren Vendor-Datenblock. Keine offizielle Spezifikation verf\u00fcgbar \u2013 Feldbedeutung nicht verifiziert.</div></div>' +
+      dji.candidate_strings.map(s =>
+        '<div class="drow full"><div class="dk">Kandidat</div><div class="dv am">' + escapeHtml(s) + '</div></div>'
+      ).join('') +
+      '</div></div>';
+  }
+
+  // "Weitere Felder" -- ALLE vom Backend übertragenen Felder, die oben
+  // nicht bereits explizit dargestellt sind. Generisch aus den
+  // vorhandenen Objekten gebaut (bleibt automatisch aktuell, wenn das
+  // Backend neue Decoder-Felder liefert), eingeklappt per <details>.
+  const extraHtml =
+    renderExtraFields('Basic ID', bid, ['uas_id','id_type','ua_type']) +
+    renderExtraFields('Location', loc, ['status','heading_deg','altitude_geodetic_m',
+      'altitude_pressure_m','height_m','height_reference','latitude','longitude',
+      'speed_mps','speed_kmh','vertical_speed_mps','horiz_accuracy','vert_accuracy']) +
+    renderExtraFields('Self ID', sid, ['description']) +
+    renderExtraFields('System', sys, ['operator_latitude','operator_longitude',
+      'operator_altitude_geodetic','operator_location_type','eu_category',
+      'eu_class','area_radius_m','area_ceiling_m']) +
+    renderExtraFields('Operator ID', oid, ['operator_id']) +
+    renderExtraFields('Auth', auth, []) +
+    renderExtraFields('DJI-Ext', dji, ['candidate_strings']);
+  if (extraHtml) {
+    html += '<details class="dsec-collapse"><summary class="dsec-t">Weitere Felder</summary><div class="dgrid">' +
+      extraHtml + '</div></details>';
+  }
+
+  html += '<div class="dsec"><div class="dsec-t">Empfang</div><div class="dgrid">' +
+    '<div class="drow"><div class="dk">Quelle</div><div class="dv">' + (d.source||'—') + '</div></div>' +
+    '<div class="drow"><div class="dk">RSSI</div><div class="dv">' + (d.rssi != null ? d.rssi + ' dBm' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Zuerst</div><div class="dv">' + (d.first_seen ? new Date(d.first_seen).toLocaleTimeString() : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Zuletzt</div><div class="dv">' + (d.last_seen ? new Date(d.last_seen).toLocaleTimeString() : '—') + '</div></div>' +
+    '</div></div>';
+
+  document.getElementById('d-body').innerHTML = html;
+
+  // Eingabefeld- und Aufklapp-Zustand wiederherstellen (siehe Kommentar oben)
+  const newInput = document.getElementById('type-input');
+  if (newInput) {
+    if (prevValue) newInput.value = prevValue;
+    if (hadFocus) {
+      newInput.focus();
+      if (prevSelStart !== null) {
+        try { newInput.setSelectionRange(prevSelStart, prevSelEnd); } catch (e) { /* egal */ }
+      }
+    }
+  }
+  const newDetails = document.querySelector('#d-body .dsec-collapse');
+  if (newDetails && detailsWasOpen) newDetails.open = true;
+}
+
+// Baut Zeilen für alle Schlüssel eines Objekts, die NICHT bereits in
+// einer eigenen dedizierten Sektion oben angezeigt werden -- generischer
+// Fallback, damit wirklich jedes vom Backend gelieferte Feld sichtbar
+// ist (Nutzeranforderung: "alle Felder anzeigen, ggf. eingeklappt").
+function renderExtraFields(sectionLabel, obj, shownKeys) {
+  const keys = Object.keys(obj || {}).filter(k =>
+    !shownKeys.includes(k) && obj[k] !== null && obj[k] !== undefined && obj[k] !== '');
+  if (!keys.length) return '';
+  return keys.map(k =>
+    '<div class="drow"><div class="dk">' + escapeHtml(sectionLabel + ': ' + k) +
+    '</div><div class="dv">' + escapeHtml(String(obj[k])) + '</div></div>'
+  ).join('');
+}
+
+async function postDroneType(id, type) {
+  try {
+    await fetch('/api/known_drones/assign', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: id, type: type})
+    });
+  } catch (e) { /* nächstes Live-Update zeigt den aktuellen Stand ohnehin */ }
+}
+
+function assignDroneType(id) {
+  const input = document.getElementById('type-input');
+  const type = input ? input.value.trim() : '';
+  if (!type) return;
+  postDroneType(id, type);
+}
+
+function acceptSuggestedType(id, type) {
+  postDroneType(id, type);
+}
+
+function showAdsbDetail(a) {
+  document.getElementById('detail').classList.add('vis');
+  document.getElementById('d-hid').textContent = a.callsign || a.icao || '—';
+  document.getElementById('d-body').innerHTML =
+    '<div class="dsec"><div class="dsec-t">ADS-B Identifikation</div><div class="dgrid">' +
+    '<div class="drow"><div class="dk">ICAO Hex</div><div class="dv am">' + (a.icao||'—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Callsign</div><div class="dv hi">' + (a.callsign||'—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Squawk</div><div class="dv">' + (a.squawk||'—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Am Boden</div><div class="dv">' + (a.on_ground ? 'Ja' : 'Nein') + '</div></div>' +
+    '</div></div>' +
+    '<div class="dsec"><div class="dsec-t">Position &amp; Bewegung</div><div class="dgrid">' +
+    '<div class="drow"><div class="dk">Latitude</div><div class="dv">' + (a.lat != null ? a.lat.toFixed(5) : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Longitude</div><div class="dv">' + (a.lon != null ? a.lon.toFixed(5) : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">H\u00f6he (m)</div><div class="dv hi">' + (a.alt_m != null ? a.alt_m + ' m' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">H\u00f6he (ft)</div><div class="dv">' + (a.alt_ft != null ? a.alt_ft + ' ft' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Geschwindigkeit</div><div class="dv">' + (a.speed_kmh != null ? a.speed_kmh + ' km/h' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Heading</div><div class="dv hi">' + (a.heading != null ? a.heading + '\u00b0' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Vertikal-Rate</div><div class="dv">' + (a.vert_rate != null ? a.vert_rate + ' ft/min' : '—') + '</div></div>' +
+    '</div></div>' +
+    '<div class="dsec"><div class="dsec-t">Quelle</div><div class="dgrid">' +
+    '<div class="drow full"><div class="dk">Datenquelle</div><div class="dv">' + (a.source||'—') + '</div></div>' +
+    '</div></div>';
+}
+
+function showStarlinkDetail(s) {
+  document.getElementById('detail').classList.add('vis');
+  document.getElementById('d-hid').textContent = s.name || ('NORAD ' + s.norad_id);
+  document.getElementById('d-body').innerHTML =
+    '<div class="dsec"><div class="dsec-t">Satelliten-Identifikation</div><div class="dgrid">' +
+    '<div class="drow full"><div class="dk">Name</div><div class="dv hi" style="color:var(--pu2)">' + (s.name||'—') + '</div></div>' +
+    '<div class="drow"><div class="dk">NORAD-ID</div><div class="dv">' + (s.norad_id||'—') + '</div></div>' +
+    '</div></div>' +
+    '<div class="dsec"><div class="dsec-t">Position &amp; Bewegung</div><div class="dgrid">' +
+    '<div class="drow"><div class="dk">Latitude</div><div class="dv">' + (s.lat != null ? s.lat.toFixed(5) : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Longitude</div><div class="dv">' + (s.lon != null ? s.lon.toFixed(5) : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">H\u00f6he</div><div class="dv hi" style="color:var(--pu2)">' + (s.alt_km != null ? s.alt_km + ' km' : '—') + '</div></div>' +
+    '<div class="drow"><div class="dk">Geschwindigkeit</div><div class="dv">' + (s.speed_kmh != null ? s.speed_kmh.toLocaleString('de-DE') + ' km/h' : '—') + '</div></div>' +
+    '<div class="drow full"><div class="dk">Geschwindigkeit (km/s)</div><div class="dv">' + (s.speed_kms != null ? s.speed_kms + ' km/s' : '—') + '</div></div>' +
+    '</div></div>' +
+    '<div class="dsec"><div class="dsec-t">Hinweis</div><div class="dgrid">' +
+    '<div class="drow full"><div class="dk">Datenquelle</div><div class="dv">CelesTrak (\u00f6ffentliche Bahnelemente, SGP4-Modell)</div></div>' +
+    '<div class="drow full"><div class="dk">Genauigkeit</div><div class="dv">Berechnete Position, keine Live-Telemetrie \u2013 Abweichung typisch wenige km</div></div>' +
+    '</div></div>';
+}
+
+// ══════════════════════════════════════════════════════════
+// TABS / FILTER / LAYER
+// ══════════════════════════════════════════════════════════
+function switchTab(t) {
+  activeTab = t;
+  document.getElementById('tab-drones').classList.toggle('active', t === 'drones');
+  document.getElementById('tab-adsb-tab').classList.toggle('active', t === 'adsb');
+  document.getElementById('tab-starlink-tab').classList.toggle('active', t === 'starlink');
+  document.getElementById('tab-netnets-tab').classList.toggle('active', t === 'netnets');
+  document.getElementById('drone-list').classList.toggle('visible', t === 'drones');
+  document.getElementById('adsb-list').classList.toggle('visible', t === 'adsb');
+  document.getElementById('starlink-list').classList.toggle('visible', t === 'starlink');
+  document.getElementById('netnets-list').classList.toggle('visible', t === 'netnets');
+  document.getElementById('drone-filters').style.display = t === 'drones' ? 'flex' : 'none';
+  if (t === 'drones') renderDroneList();
+  else if (t === 'adsb') renderAdsbList();
+  else if (t === 'netnets') renderNetnetsList();
+  else renderStarlinkList();
+}
+
+// Rein heuristische SSID-Treffer (mögliche Drohnen-Steuerungs-WLANs,
+// z.B. bei der DJI Neo, die kein Remote-ID sendet -- siehe main.py
+// PossibleDroneNetworksRegistry). Ausdrücklich KEIN Remote-ID-Nachweis.
+let netnetsCache = [];
+async function pollPossibleDroneNetworks() {
+  try {
+    const res = await fetch('/api/possible_drone_networks');
+    netnetsCache = await res.json();
+    if (activeTab === 'netnets') renderNetnetsList();
+  } catch (e) { /* still, nächster Poll versucht es erneut */ }
+}
+setInterval(pollPossibleDroneNetworks, 5000);
+pollPossibleDroneNetworks();
+
+function renderNetnetsList() {
+  const el = document.getElementById('netnets-list');
+  if (!netnetsCache.length) {
+    el.innerHTML = '<div class="empty">Keine WLAN-Namen mit Drohnen-typischen Begriffen gesehen<br><span style="font-size:7px;opacity:0.7;">(reine Namens-Heuristik, kein Remote-ID-Nachweis)</span></div>';
+    return;
+  }
+  const rows = netnetsCache.map(n =>
+    '<div class="ai">' +
+      '<div class="ai-dot" style="background:var(--am2, #e8a33d);"></div>' +
+      '<div class="ai-info">' +
+        '<div class="ai-cs">' + escapeHtml(n.ssid) + '</div>' +
+        '<div class="ai-icao">' + escapeHtml(n.mac) + '</div>' +
+      '</div>' +
+      '<div class="ai-ra">' +
+        '<div class="ai-spd">zuletzt</div>' +
+        '<div class="ai-spd">' + new Date(n.last_seen).toLocaleTimeString() + '</div>' +
+      '</div>' +
+    '</div>'
+  );
+  el.innerHTML = rows.join('');
+}
+
+function setFilter(btn, f) {
+  activeFilter = f;
+  document.querySelectorAll('.fbtn').forEach(b => b.classList.remove('on'));
+  btn.classList.add('on');
+  renderDroneList();
+}
+
+function toggleLayer(l) {
+  layers[l] = !layers[l];
+  document.getElementById('lt-' + l).classList.toggle('on', layers[l]);
+  const show = (col, vis) => Object.values(col).forEach(m => { if (m) { if (vis) m.addTo(map); else map.removeLayer(m); } });
+  if (l === 'drones') show(droneMarkers, layers.drones);
+  if (l === 'pilots') show(pilotMarkers, layers.pilots);
+  if (l === 'trail')  show(trails,       layers.trail);
+  if (l === 'hdg')    show(hdgLines,     layers.hdg);
+  if (l === 'adsb') {
+    show(adsbMarkers,       layers.adsb);
+    show(adsbTrails,        layers.adsb);
+    show(adsbPredictLines,  layers.adsb);
+  }
+  if (l === 'starlink') {
+    show(starlinkMarkers, layers.starlink);
+    // starlinkTracks enthält Arrays von Polylinien (Mehrfach-Segmente
+    // wegen Datumsgrenze) statt einzelner Layer – eigene Behandlung
+    // nötig, da der generische show()-Helper nur einzelne Layer kennt.
+    Object.values(starlinkTracks).forEach(lines => {
+      lines.forEach(line => { if (layers.starlink) line.addTo(map); else map.removeLayer(line); });
+    });
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+// TOAST
+// ══════════════════════════════════════════════════════════
+function toast(msg, cls) {
+  const c = document.getElementById('toasts');
+  const t = document.createElement('div');
+  t.className = 'toast ' + (cls || '');
+  t.textContent = msg;
+  c.appendChild(t);
+  setTimeout(() => t.style.opacity = '0', 3000);
+  setTimeout(() => t.remove(), 3400);
+}
+
+// ══════════════════════════════════════════════════════════
+// SOURCE BADGES – echter Zustand statt statisch grün
+// ══════════════════════════════════════════════════════════
+function timeAgo(ts) {
+  if (!ts) return null;
+  const s = Math.floor(Date.now()/1000 - ts);
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.floor(s/60) + 'min';
+  return Math.floor(s/3600) + 'h';
+}
+
+// System-Status-Punkt oben rechts (".sdot"/".stxt") -- war bisher fest
+// auf Grün/"Scanning" codiert, unabhängig vom tatsächlichen Zustand
+// (Nutzeranforderung 15.08.2026: 'Blinklichter sollen wirklich den
+// Status darstellen, nicht nur so leuchten'). Jetzt drei echte Zustände:
+//   Rot (kein Blinken)  = WebSocket-Verbindung zum Server verloren
+//   Grau (kein Blinken) = verbunden, aber KEIN Scanner aktiv (alle
+//                         deaktiviert oder beim Start fehlgeschlagen)
+//   Gelb (blinkend)     = verbunden, mind. 1 Scanner aktiv, aber noch
+//                         kein Signal empfangen
+//   Grün (blinkend)     = verbunden, mind. 1 Scanner hat kürzlich
+//                         (<30s) tatsächlich ein Signal empfangen
+// Herunterfahren des Host-Systems (Raspberry Pi) über die Web-UI --
+// echte, folgenreiche Aktion, daher zwingend mit Bestätigungsdialog
+// VOR dem Absenden. Backend-seitig zusätzlich abgesichert (POST-only,
+// nicht-interaktives sudo -- siehe main.py api_system_shutdown).
+async function confirmShutdown() {
+  const sure = confirm(
+    'Raspberry Pi wirklich herunterfahren?\n\n' +
+    'DroneWatch wird dabei beendet und ist erst nach einem manuellen ' +
+    'Neustart des Geräts (Stecker ziehen/wieder einstecken oder Power-' +
+    'Taste) wieder erreichbar.'
+  );
+  if (!sure) return;
+  const btn = document.getElementById('btn-shutdown');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/system/shutdown', { method: 'POST' });
+    const data = await res.json();
+    if (data.ok) {
+      toast('Herunterfahren eingeleitet \u2026', 'tlost');
+    } else {
+      toast('Fehler: ' + (data.error || 'unbekannt'), 'tlost');
+      if (btn) btn.disabled = false;
+    }
+  } catch (e) {
+    toast('Fehler beim Senden der Shutdown-Anfrage', 'tlost');
+    if (btn) btn.disabled = false;
+  }
+}
+
+function updateSystemStatus(connected, wifiStatus, btStatus, adsbStatus) {
+  const dot = document.querySelector('.sdot');
+  const txt = document.querySelector('.stxt');
+  if (!dot || !txt) return;
+
+  if (!connected) {
+    dot.className = 'sdot err';
+    txt.textContent = 'Getrennt';
+    return;
+  }
+
+  const now = Date.now() / 1000;
+  const recentSignal = (status) =>
+    status && status.active && status.last_signal_ts && (now - status.last_signal_ts) < 30;
+  const anyRecentSignal = recentSignal(wifiStatus) || recentSignal(btStatus) ||
+    (adsbStatus && adsbStatus.active && adsbStatus.last_success_ts && (now - adsbStatus.last_success_ts) < 30);
+  const anyActive = (wifiStatus && wifiStatus.active) || (btStatus && btStatus.active) ||
+    (adsbStatus && adsbStatus.active);
+
+  if (anyRecentSignal) {
+    dot.className = 'sdot on';
+    txt.textContent = 'Scanning';
+  } else if (anyActive) {
+    dot.className = 'sdot wait';
+    txt.textContent = 'Wartet';
+  } else {
+    dot.className = 'sdot off';
+    txt.textContent = 'Inaktiv';
+  }
+}
+
+function updateSourceBadges(drones, adsbStatus, wifiStatus, btStatus) {
+  const wifiBadge = document.getElementById('badge-wifi');
+  const btBadge    = document.getElementById('badge-bt');
+  const adsbBadge  = document.getElementById('badge-adsb');
+
+  // Wi-Fi / Bluetooth: drei Zustände statt nur an/aus –
+  //   grau  = Scanner läuft NICHT (deaktiviert oder fehlgeschlagen)
+  //   blau  = Scanner läuft, hat aber noch KEIN Signal empfangen
+  //   grün  = Scanner läuft UND hat kürzlich (< 30s) ein Signal empfangen
+  // Vorher wurde nur an der aktuell online gemeldeten Drohne abgelesen,
+  // ob eine Quelle "an" ist – ein korrekt laufender Scanner der einfach
+  // noch nichts gefunden hat, sah dadurch fälschlich wie "deaktiviert" aus.
+  function applySourceBadge(badge, status, label) {
+    if (!status || !status.active) {
+      badge.className = 'badge off';
+      badge.title = label + ' Scanner ist nicht aktiv (deaktiviert oder Fehler beim Start – siehe Log).';
+      return;
+    }
+    const age = status.last_signal_ts ? (Date.now()/1000 - status.last_signal_ts) : Infinity;
+    if (age < 30) {
+      badge.className = 'badge on';
+      badge.title = label + ': Signal vor ' + timeAgo(status.last_signal_ts) + ' empfangen.';
+    } else {
+      badge.className = 'badge wait';
+      badge.title = label + ' Scanner läuft, wartet auf Signal'
+                   + (status.last_signal_ts ? ' (letztes Signal vor ' + timeAgo(status.last_signal_ts) + ')' : ' (bisher keins empfangen)') + '.';
+    }
+  }
+
+  applySourceBadge(wifiBadge, wifiStatus, 'Wi-Fi');
+  applySourceBadge(btBadge, btStatus, 'Bluetooth');
+
+  // ADS-B: nutzt den echten Backend-Status statt Drohnen-Herkunft
+  if (adsbStatus) {
+    if (adsbStatus.last_error) {
+      adsbBadge.className = 'badge err';
+      adsbBadge.title = 'Fehler: ' + adsbStatus.last_error;
+    } else if (adsbStatus.last_success_ts) {
+      const age = timeAgo(adsbStatus.last_success_ts);
+      adsbBadge.className = 'badge on';
+      adsbBadge.title = 'Letzter erfolgreicher Abruf vor ' + age;
+    } else if (adsbStatus.active) {
+      adsbBadge.className = 'badge off';
+      adsbBadge.title = 'Wartet auf ersten erfolgreichen Abruf...';
+    } else {
+      adsbBadge.className = 'badge off';
+      adsbBadge.title = 'ADS-B Empfang deaktiviert';
+    }
+  }
+}
+
+function updateStarlinkBadge(status) {
+  const badge = document.getElementById('badge-starlink');
+  if (!badge || !status) return;
+  if (status.last_error) {
+    badge.className = 'badge err';
+    badge.title = 'Fehler: ' + status.last_error;
+  } else if (status.last_success_ts) {
+    const age = timeAgo(status.last_success_ts);
+    badge.className = 'badge on';
+    badge.title = status.satellite_count + ' Satelliten-Bahnelemente geladen \u2013 letztes Update vor ' + age;
+  } else if (status.active) {
+    badge.className = 'badge off';
+    badge.title = 'Wartet auf ersten erfolgreichen TLE-Abruf...';
+  } else {
+    badge.className = 'badge off';
+    badge.title = 'Starlink-Tracker deaktiviert';
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+// DATA UPDATE
+// ══════════════════════════════════════════════════════════
+function handleUpdate(data) {
+  const incoming = data.drones || [];
+  const prevIds  = new Set(droneList.map(d => d.id));
+
+  // Notify new drones
+  incoming.forEach(d => {
+    if (!prevIds.has(d.id)) {
+      const label = (d.basic_id && d.basic_id.uas_id) ? d.basic_id.uas_id : d.id;
+      toast('\u25b2 Neues UAS: ' + label.substring(0, 16), 'tnew');
+    }
+  });
+
+  droneList = incoming;
+  adsbList  = data.adsb || [];
+  starlinkList = data.starlink || [];
+
+  // Stats
+  const online = droneList.filter(d => d.online).length;
+  document.getElementById('s-total').textContent  = droneList.length;
+  document.getElementById('s-online').textContent = online;
+  document.getElementById('s-adsb').textContent   = adsbList.length;
+  document.getElementById('s-starlink').textContent = starlinkList.length;
+
+  // ── Badges: echten Zustand widerspiegeln statt fest "grün" ──
+  updateSourceBadges(droneList, data.adsb_status, data.wifi_status, data.bt_status);
+  updateStarlinkBadge(data.starlink_status);
+  updateSystemStatus(true, data.wifi_status, data.bt_status, data.adsb_status);
+
+  updateDroneMarkers(droneList);
+  updateAdsbMarkers(adsbList);
+  updateStarlinkMarkers(starlinkList);
+
+  if (activeTab === 'drones') renderDroneList();
+  else if (activeTab === 'adsb') renderAdsbList();
+  else renderStarlinkList();
+
+  // Refresh open detail
+  if (selId && selType === 'drone') {
+    const d = droneList.find(x => x.id === selId);
+    if (d) showDroneDetail(d);
+  }
+  if (selId && selType === 'adsb') {
+    const a = adsbList.find(x => (x.icao || x.callsign) === selId);
+    if (a) showAdsbDetail(a);
+  }
+  if (selId && selType === 'starlink') {
+    const s = starlinkList.find(x => x.norad_id === selId);
+    if (s) showStarlinkDetail(s);
+  }
+
+  // Auto-center on first drone
+  if (!mapCentered) {
+    const first = droneList.find(d => d.location && d.location.latitude != null);
+    if (first) {
+      map.flyTo([first.location.latitude, first.location.longitude], 13, { duration: 2 });
+      mapCentered = true;
+    }
+  }
+
+  // First ADS-B toast
+  if (firstAdsb && adsbList.length > 0) {
+    toast('\u2708 ' + adsbList.length + ' ADS-B Ziele empfangen', 'tadsb');
+    firstAdsb = false;
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+// WEBSOCKET + POLLING FALLBACK
+// ══════════════════════════════════════════════════════════
+// Nur 'polling' Transport: Flasks eingebauter Entwicklungsserver
+// unterstützt echte WebSocket-Upgrades mit async_mode='threading'
+// nicht zuverlässig (führt zu sporadischen 500-Fehlern bei manchen
+// Verbindungsversuchen). Polling funktioniert stabil und liefert
+// weiterhin Updates im Sekundentakt – der Unterschied ist in der
+// Praxis nicht spürbar.
+const sock = io({ transports: ['polling'] });
+sock.on('connect',     ()   => console.log('WebSocket verbunden'));
+sock.on('disconnect',  ()   => { toast('Verbindung verloren \u2026', 'tlost'); updateSystemStatus(false); });
+sock.on('full_update', data => handleUpdate(data));
+
+async function poll() {
+  if (sock.connected) return;
+  try {
+    const [dr, ar, sl, st] = await Promise.all([
+      fetch('/api/drones').then(r => r.json()),
+      fetch('/api/adsb').then(r => r.json()),
+      fetch('/api/starlink').then(r => r.json()),
+      fetch('/api/stats').then(r => r.json())
+    ]);
+    handleUpdate({ drones: dr, adsb: ar, starlink: sl,
+                   adsb_status: st.adsb_status, starlink_status: st.starlink_status,
+                   wifi_status: st.wifi_status, bt_status: st.bt_status });
+  } catch (e) { /* silent */ }
+}
+setInterval(poll, 2000);
+
+// Initial load
+Promise.all([
+  fetch('/api/drones').then(r => r.json()),
+  fetch('/api/adsb').then(r => r.json()),
+  fetch('/api/starlink').then(r => r.json()),
+  fetch('/api/stats').then(r => r.json())
+]).then(([dr, ar, sl, st]) => {
+  handleUpdate({ drones: dr, adsb: ar, starlink: sl,
+                 adsb_status: st.adsb_status, starlink_status: st.starlink_status,
+                 wifi_status: st.wifi_status, bt_status: st.bt_status });
+});
+</script>
+</body>
+</html>
