@@ -10,6 +10,8 @@ Getestet mit:
 
 ![Bild1](Bild1.png)
 
+![Verkabelung](verkabelung.PNG)
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Remote-ID (ASTM F3411-22a / OpenDroneID) & ADS-B Intelligence System**
